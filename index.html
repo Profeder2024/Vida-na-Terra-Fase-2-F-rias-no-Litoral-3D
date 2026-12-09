@@ -3,46 +3,42 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Vida na Terra — Fase 2: Litoral 3D (Babylon.js)</title>
+  <title>Vida na Terra 3D — Educação Financeira & Saúde no Litoral</title>
   <link rel="stylesheet" href="style.css" />
-  <!-- Babylon.js 3D CDN -->
+
+  <!-- Motor 3D Babylon.js -->
   <script src="https://cdn.babylonjs.com/babylon.js"></script>
-  <script src="https://cdn.babylonjs.com/materialsLibrary/babylonjs.materials.min.js"></script>
-  <!-- Firebase Compat SDK -->
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+
+  <!-- Firebase App & Authentication (Google Sign-In — sem Realtime Database bloqueado) -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
 </head>
 <body>
-  <!-- TELA DE LOGIN / SALA -->
+  <!-- TELA DE LOGIN COM CONTA GOOGLE -->
   <div id="login-screen" class="overlay-screen">
     <div class="login-card">
-      <div class="badge-v2">VERSÃO 2.0 • BABYLON.JS 3D</div>
-      <h1>🏖️ Vida na Terra — Litoral 3D</h1>
-      <p class="subtitle">Simulação de Educação Financeira, Saúde e Convivência na Orla</p>
+      <h1>🌊 Vida na Terra 3D</h1>
+      <p class="subtitle">Simulador de Educação Financeira, Saúde & Rotina — Orla de Balneário Camboriú</p>
+
       <div class="form-group">
-        <label for="player-name">Seu Nome (Aluno)</label>
-        <input type="text" id="player-name" maxlength="18" placeholder="Ex: Ana Silva" />
+        <label for="room-code">Código da Turma / Sala</label>
+        <input type="text" id="room-code" value="SALA-1" maxlength="16" placeholder="Ex: SALA-1" />
       </div>
-      <div class="form-row">
-        <div class="form-group">
-          <label for="room-code">Código da Sala</label>
-          <input type="text" id="room-code" maxlength="12" value="SALA-1" />
-        </div>
-        <div class="form-group">
-          <label for="avatar-color">Cor do Avatar</label>
-          <select id="avatar-color">
-            <option value="#2563eb">Azul Oceano</option>
-            <option value="#dc2626">Vermelho Coral</option>
-            <option value="#16a34a">Verde Esmeralda</option>
-            <option value="#d97706">Âmbar Solar</option>
-            <option value="#7c3aed">Roxo Ametista</option>
-            <option value="#db2777">Rosa Tropical</option>
-          </select>
-        </div>
+
+      <div class="form-group">
+        <label for="avatar-color">Cor do Uniforme do Avatar</label>
+        <input type="color" id="avatar-color" value="#2563eb" />
       </div>
-      <button id="btn-enter" class="btn-primary" disabled>Conectando ao servidor...</button>
-      <div id="connection-status" class="status-text">⏳ Inicializando Firebase...</div>
+
+      <!-- Botão Principal: Autenticação Oficial com Conta Google -->
+      <button id="btn-google-login" class="primary-btn" style="background:#ffffff; color:#0f172a; display:flex; align-items:center; justify-content:center; gap:10px; font-weight:700;">
+        <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" width="20" height="20" />
+        Entrar com Conta Google (@escola)
+      </button>
+
+      <p id="login-status" style="margin-top:12px; font-size:0.88rem; color:#93c5fd;">
+        Use seu e-mail Google institucional para registrar seu nome e nota no relatório da aula.
+      </p>
     </div>
   </div>
 
@@ -50,139 +46,117 @@
   <canvas id="renderCanvas"></canvas>
 
   <!-- HUD SUPERIOR -->
-  <header id="hud-top" class="hidden">
-    <!-- Relógio e Clima -->
-    <div class="hud-card time-card">
-      <div class="day-badge" id="hud-day">DIA 1 / 3</div>
-      <div class="clock-display" id="hud-clock">07:00</div>
-      <div class="weather-row">
-        <span id="hud-weather">☀️ Sol Forte (UV Alto)</span>
-        <span id="hud-room">SALA-1 • 1/30</span>
-      </div>
+  <div id="hud-top">
+    <div class="hud-card clock-card">
+      <div id="hud-day" class="hud-badge">DIA 1 / 3</div>
+      <div id="hud-clock" class="hud-big">07:00</div>
+      <div id="hud-weather" class="hud-sub">☀️ Sol Forte (UV Alto)</div>
+      <div id="hud-room" class="hud-sub">SALA-1 • 1/30 online</div>
     </div>
 
-    <!-- Indicadores Principais -->
     <div class="hud-card stats-card">
-      <div class="stat-box">
-        <div class="stat-header">
-          <span>💰 Finanças</span>
-          <strong id="hud-money">R$ 3.500</strong>
-        </div>
-        <div class="progress-track"><div id="bar-finance" class="progress-fill finance" style="width:70%"></div></div>
-        <div class="stat-sub" id="hud-finance-sub">Investido: R$ 0 | Nota: 70%</div>
+      <div class="stat-row">
+        <span>💰 Finanças <strong id="hud-money">R$ 3.500</strong></span>
+        <span id="hud-invested" class="hud-mini">Investido: R$ 0 | Nota: 85%</span>
       </div>
+      <div class="progress-bar"><div id="bar-money" class="fill money" style="width:85%"></div></div>
 
-      <div class="stat-box">
-        <div class="stat-header">
-          <span>❤️ Vida & Saúde</span>
-          <strong id="hud-health">85%</strong>
-        </div>
-        <div class="progress-track"><div id="bar-health" class="progress-fill health" style="width:85%"></div></div>
-        <div class="stat-sub" id="hud-health-sub">Sol s/ prot: 0/60m | Protetor: 0m</div>
+      <div class="stat-row">
+        <span>❤️ Vida & Saúde <strong id="hud-health">85%</strong></span>
+        <span id="hud-sunburn" class="hud-mini">Sol s/ prot: 0/60m | Protetor: 0m</span>
       </div>
+      <div class="progress-bar"><div id="bar-health" class="fill health" style="width:85%"></div></div>
 
-      <div class="stat-box">
-        <div class="stat-header">
-          <span>😄 Satisfação</span>
-          <strong id="hud-happy">80%</strong>
-        </div>
-        <div class="progress-track"><div id="bar-happy" class="progress-fill happy" style="width:80%"></div></div>
-        <div class="stat-sub" id="hud-score-sub">Equilíbrio Geral: 78 pts</div>
+      <div class="stat-row">
+        <span>😊 Satisfação <strong id="hud-happy">80%</strong></span>
+        <span id="hud-score" class="hud-mini">Equilíbrio Geral: 83 pts</span>
       </div>
+      <div class="progress-bar"><div id="bar-happy" class="fill happy" style="width:80%"></div></div>
     </div>
 
-    <!-- Painel de Rotina com Barras Dinâmicas -->
     <div class="hud-card routine-card">
       <div class="routine-title">📋 Rotina de Hoje</div>
       <div class="routine-grid">
-        <div class="routine-item" id="rt-breakfast">
-          <div class="rt-label"><span>☕ Café (07-10h)</span><span id="rt-breakfast-txt">Aberto</span></div>
-          <div class="rt-bar"><div id="rt-breakfast-bar" class="rt-fill ok" style="width:100%"></div></div>
+        <div id="rt-breakfast" class="rt-item">
+          <div class="rt-label"><span>☕ Café (07-10h)</span><span>Aberto</span></div>
+          <div class="rt-bar"><div class="rt-fill warn" style="width:40%"></div></div>
         </div>
-        <div class="routine-item" id="rt-lunch">
-          <div class="rt-label"><span>🍽️ Almoço (11-14h)</span><span id="rt-lunch-txt">Aguardando</span></div>
-          <div class="rt-bar"><div id="rt-lunch-bar" class="rt-fill wait" style="width:0%"></div></div>
+        <div id="rt-lunch" class="rt-item">
+          <div class="rt-label"><span>🍽️ Almoço (11-14h)</span><span>Aguardando</span></div>
+          <div class="rt-bar"><div class="rt-fill wait" style="width:35%"></div></div>
         </div>
-        <div class="routine-item" id="rt-dinner">
-          <div class="rt-label"><span>🍲 Jantar (18-21h)</span><span id="rt-dinner-txt">Aguardando</span></div>
-          <div class="rt-bar"><div id="rt-dinner-bar" class="rt-fill wait" style="width:0%"></div></div>
+        <div id="rt-dinner" class="rt-item">
+          <div class="rt-label"><span>🍲 Jantar (18-21h)</span><span>18h</span></div>
+          <div class="rt-bar"><div class="rt-fill wait" style="width:30%"></div></div>
         </div>
-        <div class="routine-item" id="rt-exercise">
-          <div class="rt-label"><span>🏃 Exercício</span><span id="rt-exercise-txt">0%</span></div>
-          <div class="rt-bar"><div id="rt-exercise-bar" class="rt-fill info" style="width:0%"></div></div>
+        <div id="rt-exercise" class="rt-item">
+          <div class="rt-label"><span>🏃 Exercício</span><span>0%</span></div>
+          <div class="rt-bar"><div class="rt-fill info" style="width:0%"></div></div>
         </div>
-        <div class="routine-item" id="rt-sleep">
-          <div class="rt-label"><span>🛏️ Energia / Sono</span><span id="rt-sleep-txt">100%</span></div>
-          <div class="rt-bar"><div id="rt-sleep-bar" class="rt-fill ok" style="width:100%"></div></div>
+        <div id="rt-sleep" class="rt-item">
+          <div class="rt-label"><span>⚡ Energia / Sono</span><span>100%</span></div>
+          <div class="rt-bar"><div class="rt-fill ok" style="width:100%"></div></div>
         </div>
-        <div class="routine-item" id="rt-toilet">
-          <div class="rt-label"><span>🚻 Banheiro</span><span id="rt-toilet-txt">Normal</span></div>
-          <div class="rt-bar"><div id="rt-toilet-bar" class="rt-fill ok" style="width:100%"></div></div>
+        <div id="rt-toilet" class="rt-item">
+          <div class="rt-label"><span>🚻 Banheiro</span><span>Normal</span></div>
+          <div class="rt-bar"><div class="rt-fill ok" style="width:85%"></div></div>
         </div>
       </div>
     </div>
-  </header>
 
-  <!-- CONTROLES DE CÂMERA & ZOOM -->
-  <div id="camera-controls" class="hidden">
-    <button id="btn-cam-mode" title="Alternar Câmera (Tecla C)">📷 Modo: Seguir</button>
-    <button id="btn-zoom-in" title="Aproximar Zoom (+)">➕ Zoom</button>
-    <button id="btn-zoom-out" title="Afastar Zoom (-)">➖ Zoom</button>
+    <div class="cam-controls">
+      <button id="btn-cam-mode" class="cam-btn">🎥 Modo: Seguir</button>
+      <button id="btn-zoom-in" class="cam-btn">+ Zoom</button>
+      <button id="btn-zoom-out" class="cam-btn">- Zoom</button>
+    </div>
   </div>
 
-  <!-- BANNER DE AÇÃO ATIVA (12s / PASSEIO) -->
-  <div id="action-banner" class="hidden">
-    <span id="action-banner-text">🍽️ Saboreando refeição na mesa externa...</span>
+  <!-- BANNER DE ATIVIDADE IMERSIVA & BOTÃO DE PROXIMIDADE -->
+  <div id="action-banner" class="action-banner hidden"></div>
+  <button id="btn-context-action" class="context-action-btn hidden">✨ Entrar (E)</button>
+
+  <!-- MOCHILA & BARRA INFERIOR -->
+  <div id="hud-bottom">
+    <div class="backpack-box">
+      <span class="bp-title">🎒 Mochila, Transporte & Status:</span>
+      <div id="backpack-list" class="bp-items"><span class="bp-empty">Nenhum item</span></div>
+    </div>
+
+    <div class="action-bar">
+      <button id="btn-swim" class="act-btn">🏊 Nadar / Praia</button>
+      <button id="btn-sunscreen" class="act-btn">🧴 Passar Protetor</button>
+      <button id="btn-cooler" class="act-btn">🧊 Comer do Cooler</button>
+      <button id="btn-beach-kit" class="act-btn">⛱️ Montar Kit Praia</button>
+      <button id="btn-statement" class="act-btn">📊 Extrato</button>
+      <button id="btn-ranking" class="act-btn">🏆 Ranking Sala</button>
+      <button id="btn-mute" class="act-btn">🔊 Som</button>
+    </div>
   </div>
 
-  <!-- NOTIFICAÇÕES TOAST -->
-  <div id="toast-container"></div>
-
-  <!-- HUD INFERIOR -->
-  <footer id="hud-bottom" class="hidden">
-    <div class="hud-card backpack-card">
-      <div class="bp-title">🎒 Mochila, Transporte & Status:</div>
-      <div id="backpack-list" class="bp-items">Nenhum item</div>
-    </div>
-
-    <div class="quick-actions">
-      <button id="btn-context-action" class="btn-action highlight hidden">✨ Interagir</button>
-      <button id="btn-swim" class="btn-action">🏊 Nadar / Praia</button>
-      <button id="btn-sunscreen" class="btn-action">🧴 Passar Protetor</button>
-      <button id="btn-cooler" class="btn-action">🧊 Comer do Cooler</button>
-      <button id="btn-beach-kit" class="btn-action">⛱️ Montar Kit Praia</button>
-      <button id="btn-statement" class="btn-action">📊 Extrato</button>
-      <button id="btn-ranking" class="btn-action">🏆 Ranking Sala</button>
-      <button id="btn-sound" class="btn-action">🔊 Som</button>
-    </div>
-  </footer>
-
-  <!-- MODAL GENÉRICO DE INTERAÇÃO / EXTRATO / RANKING -->
-  <div id="game-modal" class="modal-backdrop hidden">
-    <div class="modal-box">
+  <!-- MODAL DE INTERAÇÃO COM LOCAIS -->
+  <div id="game-modal" class="modal hidden">
+    <div class="modal-content">
       <div class="modal-header">
-        <h2 id="modal-title">Local</h2>
-        <button id="modal-close" class="btn-close">✖</button>
+        <h3 id="modal-title">Local</h3>
+        <button id="modal-close" class="close-btn">✕</button>
       </div>
       <div id="modal-body" class="modal-body"></div>
     </div>
   </div>
 
-  <!-- TELA FINAL / PÓDIO DO PROFESSOR -->
+  <!-- TELA FINAL DE RELATÓRIO DA AULA -->
   <div id="endgame-screen" class="overlay-screen hidden">
-    <div class="endgame-card">
-      <h1>🏆 Fim da Temporada no Litoral!</h1>
-      <p class="subtitle">Resultado Consolidado da Turma — Educação Financeira, Saúde e Bem-Estar</p>
-      <div id="podium-container" class="podium-grid"></div>
-      <div class="table-wrapper">
-        <table id="final-table">
+    <div class="login-card" style="max-width:760px;">
+      <h2>🏁 Fim da Viagem — Relatório Final da Aula</h2>
+      <p class="subtitle">Confira o seu desempenho de equilíbrio entre Finanças, Saúde e Satisfação:</p>
+      <div style="overflow-x:auto; margin:16px 0;">
+        <table class="ranking-table">
           <thead>
             <tr>
               <th>Pos</th>
-              <th>Aluno</th>
-              <th>Saldo Conta</th>
+              <th>Aluno (Google)</th>
+              <th>Saldo Final</th>
               <th>Investido</th>
-              <th>Finanças</th>
               <th>Saúde</th>
               <th>Satisfação</th>
               <th>Equilíbrio</th>
@@ -191,13 +165,16 @@
           <tbody id="final-tbody"></tbody>
         </table>
       </div>
-      <div class="endgame-actions">
-        <button id="btn-export-csv" class="btn-primary">📥 Exportar Relatório CSV (Professor)</button>
-        <button id="btn-restart" class="btn-secondary">🔄 Nova Partida</button>
+      <div style="display:flex; gap:12px; justify-content:center; flex-wrap:wrap;">
+        <button id="btn-export-csv" class="primary-btn" style="max-width:260px;">📊 Exportar Relatório CSV</button>
+        <button id="btn-play-again" class="primary-btn" style="max-width:220px; background:#334155;">🔄 Jogar Novamente</button>
       </div>
     </div>
   </div>
 
+  <div id="toast-container"></div>
+
+  <!-- SCRIPTS DO JOGO -->
   <script src="config.js"></script>
   <script src="audio.js"></script>
   <script src="world3d.js"></script>
