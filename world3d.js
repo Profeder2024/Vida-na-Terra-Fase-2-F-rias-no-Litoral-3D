@@ -1,5 +1,5 @@
 // ============================================================================
-// MOTOR 3D BABYLON.JS — ORLA DE BALNEÁRIO CAMBORIÚ & ANIMAÇÕES (VERSÃO 2.0)
+// MOTOR 3D BABYLON.JS — BALNEÁRIO CAMBORIÚ, ANIMAÇÕES & CÂMERAS (VERSÃO 2.1)
 // ============================================================================
 class World3D {
   constructor(canvasId) {
@@ -8,14 +8,12 @@ class World3D {
     this.scene = new BABYLON.Scene(this.engine);
     this.scene.clearColor = new BABYLON.Color4(0.52, 0.81, 0.98, 1);
 
-    this.cameraMode = "follow"; // follow | overview | cinematic
+    this.cameraMode = "follow";
     this.camRadius = 24;
     this.avatars = {};
-    this.remotePlayers = {};
     this.outdoorSeats = { restaurante: [], cafeteria: [] };
     this.campingSpots = [];
-    this.beachUmbrellas = {};
-    this.sunburnIndicators = {};
+    this.animClock = 0;
 
     this.setupLighting();
     this.setupCamera();
@@ -47,9 +45,9 @@ class World3D {
     );
     this.camera.attachControl(this.canvas, true);
     this.camera.lowerRadiusLimit = 8;
-    this.camera.upperRadiusLimit = 85;
-    this.camera.lowerBetaLimit = 0.25;
-    this.camera.upperBetaLimit = Math.PI / 2.15;
+    this.camera.upperRadiusLimit = 95;
+    this.camera.lowerBetaLimit = 0.22;
+    this.camera.upperBetaLimit = Math.PI / 2.12;
   }
 
   cycleCameraMode() {
@@ -69,12 +67,12 @@ class World3D {
   }
 
   adjustZoom(delta) {
-    this.camRadius = BABYLON.Scalar.Clamp(this.camRadius + delta, 8, 85);
+    this.camRadius = BABYLON.Scalar.Clamp(this.camRadius + delta, 8, 95);
     this.camera.radius = this.camRadius;
   }
 
   createLabelPlane(text, width, height, bgColor = "rgba(15,23,42,0.88)", textColor = "#ffffff", fontSize = 36) {
-    const tex = new BABYLON.DynamicTexture("lblTex_" + text, { width: 512, height: 128 }, this.scene, false);
+    const tex = new BABYLON.DynamicTexture("lblTex_" + text + Math.random(), { width: 512, height: 128 }, this.scene, false);
     tex.hasAlpha = true;
     const ctx = tex.getContext();
     ctx.fillStyle = bgColor;
@@ -92,7 +90,7 @@ class World3D {
     ctx.fillText(text, 256, 66);
     tex.update();
 
-    const mat = new BABYLON.StandardMaterial("lblMat_" + text, this.scene);
+    const mat = new BABYLON.StandardMaterial("lblMat_" + text + Math.random(), this.scene);
     mat.diffuseTexture = tex;
     mat.emissiveTexture = tex;
     mat.opacityTexture = tex;
@@ -105,37 +103,33 @@ class World3D {
   }
 
   buildTerrainAndOcean() {
-    // 1. Área Urbana / Calçadão Avenida Atlântica (z de -1.5 a +35)
     const urbanGround = BABYLON.MeshBuilder.CreateGround("urban", { width: 140, height: 38 }, this.scene);
     urbanGround.position = new BABYLON.Vector3(0, 0.08, 17);
     const urbanMat = new BABYLON.StandardMaterial("urbanMat", this.scene);
     urbanMat.diffuseColor = new BABYLON.Color3(0.28, 0.31, 0.36);
     urbanGround.material = urbanMat;
 
-    // Ciclovia vermelha no calçadão
     const bikeLane = BABYLON.MeshBuilder.CreateBox("bikeLane", { width: 136, height: 0.04, depth: 1.6 }, this.scene);
     bikeLane.position = new BABYLON.Vector3(0, 0.11, 1.5);
     const bikeMat = new BABYLON.StandardMaterial("bikeMat", this.scene);
     bikeMat.diffuseColor = new BABYLON.Color3(0.75, 0.18, 0.18);
     bikeLane.material = bikeMat;
 
-    // 2. Faixa de Areia Dourada (z de -19 a -1.5)
     const sandGround = BABYLON.MeshBuilder.CreateGround("sand", { width: 140, height: 18 }, this.scene);
     sandGround.position = new BABYLON.Vector3(0, 0.04, -10.2);
     const sandMat = new BABYLON.StandardMaterial("sandMat", this.scene);
     sandMat.diffuseColor = new BABYLON.Color3(0.93, 0.84, 0.62);
     sandGround.material = sandMat;
 
-    // 3. Oceano Atlântico (z de -55 a -18.5)
-    this.ocean = BABYLON.MeshBuilder.CreateGround("ocean", { width: 160, height: 42, subdivisions: 24 }, this.scene);
-    this.ocean.position = new BABYLON.Vector3(0, -0.05, -38);
+    this.ocean = BABYLON.MeshBuilder.CreateGround("ocean", { width: 160, height: 46, subdivisions: 24 }, this.scene);
+    this.ocean.position = new BABYLON.Vector3(0, -0.05, -40);
     const oceanMat = new BABYLON.StandardMaterial("oceanMat", this.scene);
     oceanMat.diffuseColor = new BABYLON.Color3(0.02, 0.45, 0.68);
     oceanMat.specularColor = new BABYLON.Color3(0.5, 0.8, 1);
     oceanMat.alpha = 0.92;
     this.ocean.material = oceanMat;
 
-    // 4. Linha de Boias de Segurança (z = -25.2)
+    // Linha de Boias de Segurança (z = -25.2)
     for (let x = -56; x <= 56; x += 7) {
       const buoy = BABYLON.MeshBuilder.CreateSphere("buoy_" + x, { diameter: 0.65 }, this.scene);
       buoy.position = new BABYLON.Vector3(x, 0.15, -25.2);
@@ -144,7 +138,7 @@ class World3D {
       buoy.material = bMat;
     }
 
-    // 5. Coqueiros ao longo da orla
+    // Coqueiros
     for (let x = -50; x <= 50; x += 12) {
       if (Math.abs(x) < 4) continue;
       const trunk = BABYLON.MeshBuilder.CreateCylinder("palmT_" + x, { height: 5.5, diameterTop: 0.25, diameterBottom: 0.42 }, this.scene);
@@ -162,7 +156,6 @@ class World3D {
   }
 
   buildSkylineAndBuildings() {
-    // Arranha-céus decorativos inspirados em Balneário Camboriú ao fundo
     const towers = [
       { x: -30, z: 28, w: 8, d: 8, h: 48, name: "ONE TOWER SKYLINE" },
       { x: -12, z: 29, w: 9, d: 8, h: 54, name: "YACHTHOUSE RESIDENCE" },
@@ -183,7 +176,6 @@ class World3D {
       sign.position = new BABYLON.Vector3(t.x, t.h + 2.2, t.z);
     });
 
-    // Construção de todos os locais interativos definidos no config.js
     LOCATIONS.forEach((loc) => {
       if (loc.type === "building") {
         const mesh = BABYLON.MeshBuilder.CreateBox(loc.id, { width: loc.width, height: loc.height, depth: loc.depth }, this.scene);
@@ -192,11 +184,9 @@ class World3D {
         mat.diffuseColor = BABYLON.Color3.FromHexString(loc.color);
         mesh.material = mat;
 
-        // Placa suspensa com o nome do prédio
         const label = this.createLabelPlane(loc.label, 9.2, 2.2);
         label.position = new BABYLON.Vector3(loc.x, loc.height + 2.4, loc.z);
 
-        // Piscina exclusiva no Grand Hotel Atlântico
         if (loc.hasPool) {
           const poolDeck = BABYLON.MeshBuilder.CreateBox("hotelPoolDeck", { width: 8, height: 0.3, depth: 5 }, this.scene);
           poolDeck.position = new BABYLON.Vector3(loc.x + 9.5, 0.2, loc.z);
@@ -207,7 +197,6 @@ class World3D {
           water.material = wMat;
         }
 
-        // Mesas externas com guarda-sol no Restaurante e Cafeteria
         if (loc.hasOutdoorTables) {
           for (let i = -1; i <= 1; i++) {
             const tx = loc.x + i * 2.8;
@@ -248,7 +237,7 @@ class World3D {
   }
 
   buildBeachAttractions() {
-    // 1. Roda Gigante Big Wheel (girando continuamente)
+    // 1. Roda Gigante
     const fwLoc = LOCATIONS.find((l) => l.id === "rodagigante");
     if (fwLoc) {
       const stand = BABYLON.MeshBuilder.CreateCylinder("fwStand", { height: 14, diameter: 1.4 }, this.scene);
@@ -266,7 +255,7 @@ class World3D {
       label.position = new BABYLON.Vector3(fwLoc.x, 26.5, fwLoc.z);
     }
 
-    // 2. Morro do Careca & Rampa Paraglider
+    // 2. Morro Rampa Paraglider
     const hillLoc = LOCATIONS.find((l) => l.id === "paraglider");
     if (hillLoc) {
       const hill = BABYLON.MeshBuilder.CreateCylinder("morroCareca", { diameterTop: 6, diameterBottom: 22, height: 18, tessellation: 16 }, this.scene);
@@ -279,7 +268,7 @@ class World3D {
       label.position = new BABYLON.Vector3(hillLoc.x, 20.5, hillLoc.z);
     }
 
-    // 3. Pier e Barco Pirata navegando além das boias
+    // 3. Pier & Barco Pirata além das boias
     const pierLoc = LOCATIONS.find((l) => l.id === "barcopirata");
     if (pierLoc) {
       const pier = BABYLON.MeshBuilder.CreateBox("pierWood", { width: 3.2, height: 0.4, depth: 12 }, this.scene);
@@ -288,15 +277,15 @@ class World3D {
       pMat.diffuseColor = new BABYLON.Color3(0.45, 0.26, 0.12);
       pier.material = pMat;
 
-      this.pirateShip = BABYLON.MeshBuilder.CreateBox("pirateHull", { width: 7.5, height: 2.2, depth: 3.2 }, this.scene);
-      this.pirateShip.position = new BABYLON.Vector3(28, 0.8, -31);
+      this.pirateShip = BABYLON.MeshBuilder.CreateBox("pirateHull", { width: 8.5, height: 2.4, depth: 3.6 }, this.scene);
+      this.pirateShip.position = new BABYLON.Vector3(28, 0.8, -32);
       const sMat = new BABYLON.StandardMaterial("shipMat", this.scene);
       sMat.diffuseColor = new BABYLON.Color3(0.32, 0.16, 0.08);
       this.pirateShip.material = sMat;
 
-      const sail = BABYLON.MeshBuilder.CreateBox("pirateSail", { width: 0.3, height: 4.5, depth: 3.2 }, this.scene);
+      const sail = BABYLON.MeshBuilder.CreateBox("pirateSail", { width: 0.3, height: 4.8, depth: 3.4 }, this.scene);
       sail.parent = this.pirateShip;
-      sail.position = new BABYLON.Vector3(0, 3.2, 0);
+      sail.position = new BABYLON.Vector3(0, 3.3, 0);
       const sailMat = new BABYLON.StandardMaterial("sailMat", this.scene);
       sailMat.diffuseColor = new BABYLON.Color3(0.1, 0.1, 0.12);
       sail.material = sailMat;
@@ -311,20 +300,36 @@ class World3D {
     if (!av) {
       const root = new BABYLON.TransformNode("avRoot_" + id, this.scene);
 
-      const body = BABYLON.MeshBuilder.CreateCylinder("avBody_" + id, { height: 1.1, diameterTop: 0.48, diameterBottom: 0.56 }, this.scene);
-      body.parent = root;
+      // Tronco articulado para permitir inclinar ao nadar
+      const torso = new BABYLON.TransformNode("avTorso_" + id, this.scene);
+      torso.parent = root;
+
+      const body = BABYLON.MeshBuilder.CreateCylinder("avBody_" + id, { height: 1.05, diameterTop: 0.48, diameterBottom: 0.56 }, this.scene);
+      body.parent = torso;
       body.position.y = 0.75;
       const bMat = new BABYLON.StandardMaterial("avBMat_" + id, this.scene);
       bMat.diffuseColor = BABYLON.Color3.FromHexString(data.color || "#2563eb");
       body.material = bMat;
 
       const head = BABYLON.MeshBuilder.CreateSphere("avHead_" + id, { diameter: 0.52 }, this.scene);
-      head.parent = root;
-      head.position.y = 1.55;
+      head.parent = torso;
+      head.position.y = 1.52;
       const hMat = new BABYLON.StandardMaterial("avHMat_" + id, this.scene);
       hMat.diffuseColor = new BABYLON.Color3(0.96, 0.78, 0.64);
       head.material = hMat;
 
+      // Braços esquerdo e direito para braçadas de nado / guidão de patinete / bola
+      const leftArm = BABYLON.MeshBuilder.CreateCylinder("avLArm_" + id, { height: 0.72, diameter: 0.16 }, this.scene);
+      leftArm.parent = torso;
+      leftArm.position.set(-0.36, 0.92, 0);
+      leftArm.material = hMat;
+
+      const rightArm = BABYLON.MeshBuilder.CreateCylinder("avRArm_" + id, { height: 0.72, diameter: 0.16 }, this.scene);
+      rightArm.parent = torso;
+      rightArm.position.set(0.36, 0.92, 0);
+      rightArm.material = hMat;
+
+      // Prancha de Surf
       const surfboard = BABYLON.MeshBuilder.CreateBox("surf_" + id, { width: 0.7, height: 0.08, depth: 2.1 }, this.scene);
       surfboard.parent = root;
       surfboard.position.y = 0.08;
@@ -333,39 +338,141 @@ class World3D {
       surfboard.material = sbMat;
       surfboard.setEnabled(false);
 
-      const glider = BABYLON.MeshBuilder.CreateBox("glider_" + id, { width: 4.2, height: 0.15, depth: 1.8 }, this.scene);
-      glider.parent = root;
-      glider.position.y = 2.6;
+      // Patinete 3D (base + haste + guidão + 2 rodas)
+      const scooterGroup = new BABYLON.TransformNode("scooter_" + id, this.scene);
+      scooterGroup.parent = root;
+      const deck = BABYLON.MeshBuilder.CreateBox("scDeck_" + id, { width: 0.28, height: 0.06, depth: 1.15 }, this.scene);
+      deck.parent = scooterGroup;
+      deck.position.y = 0.12;
+      const stem = BABYLON.MeshBuilder.CreateCylinder("scStem_" + id, { height: 1.05, diameter: 0.07 }, this.scene);
+      stem.parent = scooterGroup;
+      stem.position.set(0, 0.62, 0.45);
+      const handleBar = BABYLON.MeshBuilder.CreateCylinder("scBar_" + id, { height: 0.55, diameter: 0.06 }, this.scene);
+      handleBar.parent = scooterGroup;
+      handleBar.rotation.z = Math.PI / 2;
+      handleBar.position.set(0, 1.12, 0.45);
+      const scMat = new BABYLON.StandardMaterial("scMat_" + id, this.scene);
+      scMat.diffuseColor = new BABYLON.Color3(0.1, 0.85, 0.45);
+      deck.material = scMat;
+      stem.material = scMat;
+      handleBar.material = scMat;
+      scooterGroup.setEnabled(false);
+
+      // Paraglider colorido (velame arqueado + cabos)
+      const gliderGroup = new BABYLON.TransformNode("glider_" + id, this.scene);
+      gliderGroup.parent = root;
+      const canopy = BABYLON.MeshBuilder.CreateCylinder("glCanopy_" + id, { diameter: 5.4, height: 2.2, tessellation: 18, arc: 0.5 }, this.scene);
+      canopy.parent = gliderGroup;
+      canopy.rotation.z = Math.PI / 2;
+      canopy.rotation.y = Math.PI / 2;
+      canopy.position.y = 3.2;
       const gMat = new BABYLON.StandardMaterial("gMat_" + id, this.scene);
-      gMat.diffuseColor = new BABYLON.Color3(0.95, 0.3, 0.15);
-      glider.material = gMat;
-      glider.setEnabled(false);
+      gMat.diffuseColor = new BABYLON.Color3(0.96, 0.35, 0.12);
+      gMat.backFaceCulling = false;
+      canopy.material = gMat;
+      gliderGroup.setEnabled(false);
+
+      // Bola de Praia para atividade de jogar bola na areia
+      const beachBall = BABYLON.MeshBuilder.CreateSphere("ball_" + id, { diameter: 0.48 }, this.scene);
+      beachBall.parent = root;
+      beachBall.position.set(0, 1.2, 1.3);
+      const ballMat = new BABYLON.StandardMaterial("ballMat_" + id, this.scene);
+      ballMat.diffuseColor = new BABYLON.Color3(0.98, 0.85, 0.15);
+      beachBall.material = ballMat;
+      beachBall.setEnabled(false);
 
       const nameTag = this.createLabelPlane(data.name || "Aluno", 4.2, 1.0, "rgba(15,23,42,0.75)", "#ffffff", 34);
       nameTag.parent = root;
-      nameTag.position.y = 2.35;
+      nameTag.position.y = 2.45;
 
-      av = { root, body, head, hMat, surfboard, glider };
+      av = { root, torso, body, head, leftArm, rightArm, hMat, surfboard, scooterGroup, gliderGroup, beachBall };
       this.avatars[id] = av;
     }
 
-    av.root.position.set(data.x || 0, data.y || 0.22, data.z || 4);
-    av.root.rotation.y = data.rotY || 0;
+    const state = data.state || "walking";
+    let posX = data.x || 0;
+    let posY = data.y || 0.22;
+    let posZ = data.z || 4;
+    let rotY = data.rotY || 0;
 
-    // Estados visuais: surfando, nadando, voando de paraglider ou insolação (pele avermelhada)
-    av.surfboard.setEnabled(data.state === "surfing");
-    av.glider.setEnabled(data.state === "paragliding");
-    av.body.position.y = data.state === "swimming" ? 0.25 : 0.75;
-    av.head.position.y = data.state === "swimming" ? 0.95 : 1.55;
+    // 1. Se estiver no Barco Pirata: acompanha o navio além das boias
+    if (state === "boating" && this.pirateShip) {
+      posX = this.pirateShip.position.x;
+      posY = this.pirateShip.position.y + 1.45;
+      posZ = this.pirateShip.position.z;
+      rotY = 0; // Olhando de frente para a praia (+Z)
+    }
 
+    // 2. Se estiver voando de Paraglider: sobe até 26m de altura e plana sobre a orla
+    if (state === "paragliding") {
+      posY = 25.5 + Math.sin(this.animClock * 1.8) * 1.2;
+      posX = -54 + ((this.animClock * 4.5) % 90);
+      posZ = -8 + Math.sin(this.animClock * 0.9) * 8;
+      rotY = Math.PI / 2;
+    }
+
+    av.root.position.set(posX, posY, posZ);
+    av.root.rotation.y = rotY;
+
+    // Reset de rotações corporais
+    av.torso.rotation.x = 0;
+    av.leftArm.rotation.x = 0;
+    av.rightArm.rotation.x = 0;
+    av.surfboard.setEnabled(state === "surfing");
+    av.scooterGroup.setEnabled(state === "scooter");
+    av.gliderGroup.setEnabled(state === "paragliding");
+    av.beachBall.setEnabled(state === "playing_ball");
+
+    // 3. Animação de Nado (braçadas alternadas e corpo horizontal na água)
+    if (state === "swimming") {
+      av.root.position.y = -0.15 + Math.sin(this.animClock * 4) * 0.08;
+      av.torso.rotation.x = Math.PI / 2.2;
+      av.leftArm.rotation.x = Math.sin(this.animClock * 6) * 1.5;
+      av.rightArm.rotation.x = -Math.sin(this.animClock * 6) * 1.5;
+    }
+
+    // 4. Animação de Patinete (mãos no guidão e leve elevação sobre a base)
+    if (state === "scooter") {
+      av.torso.position.y = 0.14;
+      av.leftArm.rotation.x = -0.85;
+      av.rightArm.rotation.x = -0.85;
+    } else {
+      av.torso.position.y = 0;
+    }
+
+    // 5. Animação de Jogar Bola na Areia (bola quicando/rebatida e braços erguidos)
+    if (state === "playing_ball") {
+      const bounce = Math.abs(Math.sin(this.animClock * 4.5));
+      av.beachBall.position.set(Math.sin(this.animClock * 2.2) * 0.9, 0.4 + bounce * 2.2, 1.6);
+      av.leftArm.rotation.x = -1.2 - bounce * 0.6;
+      av.rightArm.rotation.x = -1.2 - bounce * 0.6;
+    }
+
+    // Vermelhidão de insolação
     if ((data.sunburn || 0) > 60) {
       av.hMat.diffuseColor = new BABYLON.Color3(0.92, 0.32, 0.32);
     } else {
       av.hMat.diffuseColor = new BABYLON.Color3(0.96, 0.78, 0.64);
     }
 
+    // Controle Inteligente de Câmera para o jogador local
     if (isLocal && this.cameraMode === "follow") {
-      this.camera.target = new BABYLON.Vector3(av.root.position.x, av.root.position.y + 1.4, av.root.position.z);
+      this.camera.target = new BABYLON.Vector3(av.root.position.x, av.root.position.y + 1.5, av.root.position.z);
+
+      if (state === "boating") {
+        // CÂMERA DO BARCO PIRATA: vira 180° (alpha = +PI/2) para ver a PRAIA e os prédios de frente!
+        this.camera.alpha = BABYLON.Scalar.Lerp(this.camera.alpha, Math.PI / 2, 0.08);
+        this.camera.beta = BABYLON.Scalar.Lerp(this.camera.beta, 1.18, 0.08);
+        this.camera.radius = BABYLON.Scalar.Lerp(this.camera.radius, 18, 0.08);
+      } else if (state === "paragliding") {
+        // CÂMERA DO PARAGLIDER: afasta o zoom para mostrar o velame e toda a orla abaixo
+        this.camera.radius = BABYLON.Scalar.Lerp(this.camera.radius, 36, 0.08);
+        this.camera.beta = BABYLON.Scalar.Lerp(this.camera.beta, 1.05, 0.08);
+      } else {
+        // Visão padrão atrás do personagem
+        this.camera.alpha = BABYLON.Scalar.Lerp(this.camera.alpha, -Math.PI / 2, 0.08);
+        this.camera.radius = BABYLON.Scalar.Lerp(this.camera.radius, this.camRadius, 0.08);
+      }
     }
   }
 
@@ -405,13 +512,13 @@ class World3D {
       const now = performance.now();
       const dt = Math.min(0.1, (now - lastTime) / 1000);
       lastTime = now;
+      this.animClock += dt;
 
-      // Animação contínua da Roda Gigante e do Barco Pirata
       if (this.ferrisWheel) {
         this.ferrisWheel.rotation.x += dt * 0.28;
       }
       if (this.pirateShip) {
-        this.pirateShip.position.x = Math.sin(now * 0.00035) * 32;
+        this.pirateShip.position.x = Math.sin(now * 0.00032) * 32;
         this.pirateShip.rotation.z = Math.sin(now * 0.0025) * 0.05;
       }
       if (this.cameraMode === "cinematic") {
