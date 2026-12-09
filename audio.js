@@ -1,10 +1,12 @@
 // ============================================================================
-// SINTETIZADOR DE ÁUDIO AMBIENTE & EFEITOS — VERSÃO 2.0 (WEB AUDIO API)
+// SINTETIZADOR DE ÁUDIO AMBIENTE (ONDAS DO MAR) & EFEITOS — VERSÃO 2.1
 // ============================================================================
 class SoundEngine {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.oceanGain = null;
+    this.oceanStarted = false;
   }
 
   init() {
@@ -15,10 +17,75 @@ class SoundEngine {
     if (this.ctx && this.ctx.state === "suspended") {
       this.ctx.resume();
     }
+    if (this.ctx && !this.oceanStarted) {
+      this.startOceanAmbience();
+    }
+  }
+
+  startOceanAmbience() {
+    if (!this.ctx || this.oceanStarted) return;
+    this.oceanStarted = true;
+
+    // Buffer de 5 segundos de ruído suave (Brown/Pink noise) para simular ondas
+    const bufferSize = this.ctx.sampleRate * 5;
+    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    let lastOut = 0;
+    for (let i = 0; i < bufferSize; i++) {
+      const white = Math.random() * 2 - 1;
+      data[i] = (lastOut + 0.02 * white) / 1.02;
+      lastOut = data[i];
+      data[i] *= 2.8;
+    }
+
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buffer;
+    noise.loop = true;
+
+    // Filtro passa-baixa para som encorpado de rebentação na areia
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 380;
+
+    // Oscilador lento (LFO) que faz as ondas irem e virem a cada ~6 segundos
+    const lfo = this.ctx.createOscillator();
+    lfo.type = "sine";
+    lfo.frequency.value = 0.16;
+
+    const lfoGain = this.ctx.createGain();
+    lfoGain.gain.value = 0.035;
+
+    this.oceanGain = this.ctx.createGain();
+    this.oceanGain.gain.value = this.muted ? 0 : 0.045;
+
+    lfo.connect(lfoGain);
+    lfoGain.connect(this.oceanGain.gain);
+
+    noise.connect(filter);
+    filter.connect(this.oceanGain);
+    this.oceanGain.connect(this.ctx.destination);
+
+    noise.start(0);
+    lfo.start(0);
+  }
+
+  updateOceanProximity(zPos) {
+    if (!this.oceanGain || !this.ctx) return;
+    if (this.muted) {
+      this.oceanGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.3);
+      return;
+    }
+    // Mais alto perto da água (z < -10), mais suave na avenida (z > 10)
+    const closeness = Math.max(0.15, Math.min(1, (-zPos + 20) / 40));
+    const targetVol = 0.015 + closeness * 0.055;
+    this.oceanGain.gain.setTargetAtTime(targetVol, this.ctx.currentTime, 0.4);
   }
 
   toggleMute() {
     this.muted = !this.muted;
+    if (this.oceanGain && this.ctx) {
+      this.oceanGain.gain.setTargetAtTime(this.muted ? 0 : 0.045, this.ctx.currentTime, 0.2);
+    }
     return !this.muted;
   }
 
@@ -75,7 +142,11 @@ class SoundEngine {
   }
 
   playSplash() {
-    this.playTone(220, 0.3, "triangle", 0.1);
+    this.playTone(190, 0.32, "triangle", 0.12);
+  }
+
+  playBounce() {
+    this.playTone(340, 0.12, "sine", 0.12);
   }
 }
 
