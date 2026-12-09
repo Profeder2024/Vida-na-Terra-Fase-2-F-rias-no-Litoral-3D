@@ -2,13 +2,13 @@
 // CONFIGURAÇÃO DO FIREBASE & PARÂMETROS PEDAGÓGICOS — VERSÃO 2.0
 // ============================================================================
 const firebaseConfig = {
-  apiKey: "COLE_SUA_API_KEY_AQUI",
+  apiKey: "AIzaSyBKVruws6awLrDkvYzb1tHZYvg6HNf5Y3M",
   authDomain: "ferias-litoral-3d.firebaseapp.com",
   databaseURL: "https://ferias-litoral-3d-default-rtdb.firebaseio.com",
   projectId: "ferias-litoral-3d",
   storageBucket: "ferias-litoral-3d.appspot.com",
-  messagingSenderId: "COLE_SEU_SENDER_ID",
-  appId: "COLE_SEU_APP_ID"
+  messagingSenderId: "1081930609598",
+  appId: "1:1081930609598:web:6df9d65c8ee43d9d57ffef"
 };
 
 const GAME_CONFIG = {
