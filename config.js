@@ -1,144 +1,221 @@
 // ============================================================================
-// CONFIGURAÇÃO DO FIREBASE E REGRAS CALIBRADAS DO JOGO (R$ 3.500 / 3 DIAS)
+// CONFIGURAÇÃO DO FIREBASE & PARÂMETROS PEDAGÓGICOS — VERSÃO 2.0
 // ============================================================================
-
-const FIREBASE_CONFIG = {
-  apiKey: "AIzaSyBKVruws6awLrDkvYzb1tHZYvg6HNf5Y3M",
+const firebaseConfig = {
+  apiKey: "COLE_SUA_API_KEY_AQUI",
   authDomain: "ferias-litoral-3d.firebaseapp.com",
   databaseURL: "https://ferias-litoral-3d-default-rtdb.firebaseio.com",
   projectId: "ferias-litoral-3d",
-  storageBucket: "ferias-litoral-3d.firebasestorage.app",
-  messagingSenderId: "1081930609598",
-  appId: "1:1081930609598:web:6df9d65c8ee43d9d57ffef"
+  storageBucket: "ferias-litoral-3d.appspot.com",
+  messagingSenderId: "COLE_SEU_SENDER_ID",
+  appId: "COLE_SEU_APP_ID"
 };
 
-const GAME_RULES = {
-  TOTAL_DAYS: 3,
-  START_MONEY: 3500,
-  START_HEALTH: 100,
-  START_SATISFACTION: 60,
-  START_FINANCE_SCORE: 80,
-
-  // Velocidade do tempo: 1 segundo real = 4 minutos no jogo (1 hora no jogo = 15s reais)
-  // Cada dia completo (07h às 24h = 17h ativas) dura ~4m15s reais (~13 min para 3 dias)
-  GAME_MINUTES_PER_REAL_SECOND: 4,
-  DAY_START_HOUR: 7,
-  DAY_END_HOUR: 24,
-
-  // Limite máximo por sala
-  MAX_PLAYERS_PER_ROOM: 12,
-
-  // Juros bancários diários
-  INVEST_DAILY_RATE: 0.015, // +1,5% ao dia no valor investido
-  DEBT_DAILY_RATE: 0.05,    // -5,0% ao dia sobre saldo negativo
-
-  // Limites de Sol & Segurança Aquática
-  MAX_UNPROTECTED_SUN_MINUTES: 60, // 1h sem proteção
-  HAT_OR_SUNSCREEN_MINUTES: 180,   // 3h de proteção
-  SEA_SAFE_Z_LIMIT: 18,            // Linha das boias de segurança no mar
-
-  // Duração de ações (segundos reais)
-  ACTION_DURATION_SEC: 12,
-
-  // Pesos do Equilíbrio Final
-  WEIGHTS: {
-    FINANCE: 0.35,
-    HEALTH: 0.35,
-    SATISFACTION: 0.30
-  }
+const GAME_CONFIG = {
+  totalDays: 3,
+  startHour: 7,
+  gameMinutesPerRealSecond: 12,
+  initialMoney: 3500,
+  initialHealth: 85,
+  initialHappy: 80,
+  dailyInvestmentRate: 0.015,
+  overdraftDailyPenalty: 0.08,
+  immersionSeconds: 12
 };
 
-// Catálogo de Locais Interativos no Mapa 3D
-const MAP_LOCATIONS = [
+const LOCATIONS = [
   {
-    id: "loja",
-    name: "🏪 Loja & Conveniência PraiaMar",
-    desc: "Compre equipamentos duráveis, roupa de banho e abasteça sua caixa térmica.",
-    x: -24, z: -14, radius: 4.5, color: 0xf59e0b,
-    type: "shop"
-  },
-  {
-    id: "farmacia",
-    name: "💊 Farmácia Litoral Saúde",
-    desc: "Protetor solar, kit primeiros socorros e hidratação.",
-    x: -14, z: -14, radius: 4.0, color: 0xef4444,
-    type: "pharmacy"
-  },
-  {
-    id: "banco",
-    name: "🏦 Banco Costa Azul",
-    desc: "Invista sua reserva com rendimento diário ou quite dívidas.",
-    x: -4, z: -14, radius: 4.0, color: 0x0284c7,
-    type: "bank"
-  },
-  {
-    id: "cafeteria",
-    name: "☕ Cafeteria & Bistrô Beira-Mar",
-    desc: "Café da manhã reforçado, almoço saudável e jantar.",
-    x: 6, z: -14, radius: 4.5, color: 0x92400e,
-    type: "food_cafe"
-  },
-  {
-    id: "restaurante",
-    name: "🦞 Restaurante Frutos do Mar",
-    desc: "Alta gastronomia litorânea (alto custo, alta satisfação).",
-    x: 17, z: -14, radius: 4.5, color: 0xdc2626,
-    type: "food_luxury"
-  },
-  {
-    id: "camping",
-    name: "⛺ Camping Coqueiral",
-    desc: "Hospedagem econômica (exige Barraca comprada na loja). Diária: R$ 80.",
-    x: -26, z: -26, radius: 5.0, color: 0x16a34a,
-    type: "lodging_camping"
+    id: "hotel",
+    name: "Grand Hotel Atlântico",
+    label: "🏨 GRAND HOTEL ATLÂNTICO",
+    type: "building",
+    x: -22, z: 4,
+    width: 11, depth: 9, height: 34,
+    color: "#1e3a8a",
+    accent: "#38bdf8",
+    beiraMar: true,
+    hasPool: true
   },
   {
     id: "pousada",
-    name: "🏡 Pousada Brisa Mansa",
-    desc: "Conforto e bom custo-benefício para dormir. Diária: R$ 420.",
-    x: -10, z: -26, radius: 5.0, color: 0x0d9488,
-    type: "lodging_inn"
+    name: "Pousada Brisa Mansa",
+    label: "🏡 POUSADA BRISA MANSA",
+    type: "building",
+    x: -36, z: 18,
+    width: 9, depth: 8, height: 22,
+    color: "#0f766e",
+    accent: "#2dd4bf"
   },
   {
-    id: "hotel",
-    name: "🏨 Grand Hotel Atlântico",
-    desc: "Luxo total, spa e recuperação máxima. Diária: R$ 1.250.",
-    x: 10, z: -26, radius: 5.5, color: 0x7c3aed,
-    type: "lodging_hotel"
+    id: "restaurante",
+    name: "Restaurante Frutos do Mar",
+    label: "🍽️ RESTAURANTE FRUTOS DO MAR",
+    type: "building",
+    x: -6, z: 16,
+    width: 10, depth: 8, height: 26,
+    color: "#9a3412",
+    accent: "#fb923c",
+    hasOutdoorTables: true
   },
   {
-    id: "banheiro",
-    name: "🚻 Sanitários & Ducha Pública",
-    desc: "Use o banheiro antes que o cronômetro de 2h estoure! (Grátis)",
-    x: 26, z: -14, radius: 4.0, color: 0x38bdf8,
-    type: "restroom"
+    id: "cafeteria",
+    name: "Cafeteria & Bistrô Orla",
+    label: "☕ CAFETERIA & BISTRÔ",
+    type: "building",
+    x: 8, z: 16,
+    width: 9, depth: 8, height: 24,
+    color: "#78350f",
+    accent: "#fbbf24",
+    hasOutdoorTables: true
   },
   {
-    id: "ginasio",
-    name: "🤸 Arena Ginástica & Luau",
-    desc: "Ginástica gratuita (08h–10h) e Luau Cultural à noite (19h–23h).",
-    x: -16, z: 2, radius: 5.0, color: 0xec4899,
-    type: "arena"
+    id: "banco",
+    name: "Banco Costa Azul",
+    label: "🏦 BANCO COSTA AZUL",
+    type: "building",
+    x: 22, z: 18,
+    width: 9, depth: 8, height: 30,
+    color: "#1d4ed8",
+    accent: "#93c5fd"
   },
   {
-    id: "beachtennis",
-    name: "🎾 Quadras de Beach Tennis",
-    desc: "Jogue em dupla com colega próximo (GRÁTIS) ou alugue quadra avulsa.",
-    x: 0, z: 2, radius: 5.0, color: 0xeab308,
-    type: "sport"
+    id: "loja",
+    name: "Loja PraiaMar & Surf",
+    label: "🛍️ LOJA PRAIAMAR",
+    type: "building",
+    x: 35, z: 18,
+    width: 9, depth: 8, height: 25,
+    color: "#6d28d9",
+    accent: "#c4b5fd"
   },
   {
-    id: "passeios",
-    name: "🎡 Pier: Roda Gigante & Barco Pirata",
-    desc: "Atrações turísticas imperdíveis do litoral.",
-    x: 22, z: 2, radius: 5.0, color: 0x8b5cf6,
-    type: "tourism"
+    id: "farmacia",
+    name: "Farmácia Litoral Saúde",
+    label: "💊 FARMÁCIA LITORAL",
+    type: "building",
+    x: 47, z: 18,
+    width: 8, depth: 8, height: 20,
+    color: "#be123c",
+    accent: "#fda4af"
+  },
+  {
+    id: "camping",
+    name: "Camping Coqueiral",
+    label: "⛺ CAMPING COQUEIRAL",
+    type: "camping",
+    x: -48, z: 24,
+    width: 12, depth: 10, height: 3,
+    color: "#15803d",
+    accent: "#86efac"
+  },
+  {
+    id: "sanitario",
+    name: "Sanitários & Ducha Orla",
+    label: "🚻 SANITÁRIOS ORLA",
+    type: "kiosk",
+    x: 0, z: 6,
+    width: 5, depth: 4, height: 3.5,
+    color: "#0284c7",
+    accent: "#bae6fd"
+  },
+  {
+    id: "mobilidade",
+    name: "Estação Bike & Patinete",
+    label: "🛴 BIKE & PATINETE",
+    type: "mobility",
+    x: -12, z: 5,
+    width: 6, depth: 3, height: 2.5,
+    color: "#059669",
+    accent: "#6ee7b7"
+  },
+  {
+    id: "milho",
+    name: "Barraca Milho & Coco",
+    label: "🌽 MILHO & ÁGUA DE COCO",
+    type: "stall",
+    x: 15, z: -4,
+    width: 4, depth: 3.5, height: 3,
+    color: "#eab308",
+    accent: "#16a34a"
+  },
+  {
+    id: "quiosque",
+    name: "Quiosque Sol & Mar",
+    label: "🍹 QUIOSQUE SOL & MAR",
+    type: "stall",
+    x: -4, z: -6,
+    width: 5.5, depth: 5.5, height: 3.5,
+    color: "#d97706",
+    accent: "#fef08a"
+  },
+  {
+    id: "churros",
+    name: "Carrinho Churros Gourmet",
+    label: "🥨 CHURROS DO CALÇADÃO",
+    type: "stall",
+    x: 29, z: 4,
+    width: 3.5, depth: 2.5, height: 2.8,
+    color: "#dc2626",
+    accent: "#ffffff"
+  },
+  {
+    id: "surf",
+    name: "Aluguel Prancha Surf",
+    label: "🏄 SURF & ONDAS",
+    type: "surf",
+    x: -16, z: -8,
+    width: 4.5, depth: 3, height: 2.5,
+    color: "#0ea5e9",
+    accent: "#fde047"
   },
   {
     id: "guardavidas",
-    name: "🛟 Posto Guarda-Vidas & Ambulante",
-    desc: "Segurança aquática e trabalho de ambulante (emergência financeira).",
-    x: 11, z: 4, radius: 4.2, color: 0xf97316,
-    type: "lifeguard"
+    name: "Posto Guarda-Vidas",
+    label: "🛟 GUARDA-VIDAS",
+    type: "lifeguard",
+    x: 5, z: -11,
+    width: 3.5, depth: 3.5, height: 5.5,
+    color: "#ef4444",
+    accent: "#facc15"
+  },
+  {
+    id: "beachtennis",
+    name: "Arena Beach Tennis & Luau",
+    label: "🎾 ARENA PRAIA & LUAU",
+    type: "arena",
+    x: 27, z: -10,
+    width: 11, depth: 7, height: 1.5,
+    color: "#f97316",
+    accent: "#fed7aa"
+  },
+  {
+    id: "rodagigante",
+    name: "Big Wheel Roda Gigante",
+    label: "🎡 RODA GIGANTE ORLA",
+    type: "ferris",
+    x: 46, z: 2,
+    width: 10, depth: 10, height: 26,
+    color: "#ec4899",
+    accent: "#f472b6"
+  },
+  {
+    id: "paraglider",
+    name: "Morro Rampa Paraglider",
+    label: "🪂 VOO PARAGLIDER",
+    type: "hill",
+    x: -54, z: -6,
+    width: 14, depth: 14, height: 18,
+    color: "#166534",
+    accent: "#4ade80"
+  },
+  {
+    id: "barcopirata",
+    name: "Pier Barco Pirata",
+    label: "🏴‍☠️ BARCO PIRATA",
+    type: "pier",
+    x: 38, z: -16,
+    width: 5, depth: 10, height: 2,
+    color: "#78350f",
+    accent: "#fbbf24"
   }
 ];
