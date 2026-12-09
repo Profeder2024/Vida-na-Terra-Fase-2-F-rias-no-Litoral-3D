@@ -1,5 +1,5 @@
 // ============================================================================
-// LÓGICA PRINCIPAL, ROTINA DE HOJE, FINANÇAS & EVENTOS — VERSÃO 2.1
+// LÓGICA PRINCIPAL, AUTENTICAÇÃO GOOGLE, ROTINA & FINANÇAS — VERSÃO 2.2
 // ============================================================================
 let world = null;
 let gameStarted = false;
@@ -11,6 +11,7 @@ let keys = {};
 const player = {
   id: "local_" + Math.floor(Math.random() * 100000),
   name: "Aluno",
+  email: "",
   room: "SALA-1",
   color: "#2563eb",
   x: 0,
@@ -47,7 +48,7 @@ const clockState = {
   isRaining: false
 };
 
-// Atividade imersiva temporária (ex.: Barco Pirata, Paraglider, Jogar Bola, Nadar)
+// Atividade imersiva temporária (Barco Pirata, Paraglider, Jogar Bola)
 let immersion = {
   active: false,
   timer: 0,
@@ -56,15 +57,67 @@ let immersion = {
 };
 
 // ============================================================================
-// INICIALIZAÇÃO & CONTROLES DE ENTRADA
+// INICIALIZAÇÃO, AUTENTICAÇÃO GOOGLE & CONTROLES DE ENTRADA
 // ============================================================================
 window.addEventListener("DOMContentLoaded", () => {
-  const btnStart = document.getElementById("btn-start");
-  if (btnStart) {
-    btnStart.addEventListener("click", startGame);
+  // 1. Inicializa o Firebase App com as chaves do config.js
+  if (typeof firebase !== "undefined" && typeof firebaseConfig !== "undefined") {
+    if (!firebase.apps.length) {
+      firebase.initializeApp(firebaseConfig);
+    }
   }
 
-  // Controles de teclado com proteção contra preenchimento automático
+  // 2. Liga o clique do botão "Entrar com Conta Google (@escola)"
+  const btnGoogle = document.getElementById("btn-google-login");
+  const statusEl = document.getElementById("login-status");
+
+  if (btnGoogle) {
+    btnGoogle.onclick = async () => {
+      try {
+        if (typeof firebase === "undefined" || !firebase.auth) {
+          throw new Error("SDK do Firebase Auth não carregado no index.html.");
+        }
+
+        if (statusEl) {
+          statusEl.style.color = "#93c5fd";
+          statusEl.textContent = "Abrindo janela de autenticação Google...";
+        }
+
+        const provider = new firebase.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
+
+        const result = await firebase.auth().signInWithPopup(provider);
+        const user = result.user;
+
+        player.id = user.uid;
+        player.name = user.displayName || (user.email ? user.email.split("@")[0] : "Aluno");
+        player.email = user.email || "";
+
+        if (statusEl) {
+          statusEl.style.color = "#86efac";
+          statusEl.textContent = `Autenticado como ${player.name} (${player.email})`;
+        }
+
+        startGame();
+      } catch (err) {
+        console.error("Erro no Login Google:", err);
+        if (statusEl) {
+          statusEl.style.color = "#fca5a5";
+          if (err.code === "auth/unauthorized-domain") {
+            statusEl.textContent = "Domínio não autorizado no Firebase: adicione profeder2024.github.io em Authentication > Settings > Domínios autorizados.";
+          } else if (err.code === "auth/popup-blocked") {
+            statusEl.textContent = "Pop-up bloqueado pelo navegador. Permita pop-ups na barra de endereço e clique novamente.";
+          } else if (err.code === "auth/popup-closed-by-user") {
+            statusEl.textContent = "Janela de login fechada antes de concluir. Clique no botão para tentar novamente.";
+          } else {
+            statusEl.textContent = `Erro ao autenticar: ${err.code || err.message}`;
+          }
+        }
+      }
+    };
+  }
+
+  // 3. Controles de teclado
   window.addEventListener("keydown", (e) => {
     if (!e.key) return;
     const k = e.key.toLowerCase();
@@ -92,17 +145,15 @@ window.addEventListener("DOMContentLoaded", () => {
 function startGame() {
   if (gameStarted) return;
 
-  const nameInput = document.getElementById("player-name");
   const roomInput = document.getElementById("room-code");
   const colorInput = document.getElementById("avatar-color");
 
-  if (nameInput && nameInput.value.trim()) player.name = nameInput.value.trim();
   if (roomInput && roomInput.value.trim()) player.room = roomInput.value.trim().toUpperCase();
   if (colorInput && colorInput.value) player.color = colorInput.value;
 
   gameStarted = true;
 
-  // Inicia áudio ambiente das ondas do mar
+  // Inicia áudio ambiente contínuo das ondas do mar
   if (typeof soundFX !== "undefined") {
     soundFX.init();
     soundFX.playSuccess();
@@ -143,7 +194,7 @@ function updateGameLoop(dt) {
 }
 
 function updatePlayerMovement(dt) {
-  // Bloqueia caminhada manual durante passeio de barco ou voo de paraglider
+  // Bloqueia caminhada manual durante passeio de barco, voo de paraglider ou jogo de bola
   if (player.state === "boating" || player.state === "paragliding" || player.state === "playing_ball") {
     return;
   }
@@ -164,7 +215,7 @@ function updatePlayerMovement(dt) {
     moveX /= len;
     moveZ /= len;
 
-    // Velocidade maior se estiver de patinete ou nadando/surfando
+    // Velocidade maior se estiver de patinete
     let speed = 8.5;
     if (player.state === "scooter") speed = 14.5;
     else if (player.state === "swimming" || player.state === "surfing") speed = 6.5;
@@ -173,13 +224,12 @@ function updatePlayerMovement(dt) {
     player.z += moveZ * speed * dt;
     player.rotY = Math.atan2(moveX, moveZ);
 
-    // Se estiver de patinete, ganha leve progresso de exercício ao circular
     if (player.state === "scooter") {
       player.routine.exercise = Math.min(100, player.routine.exercise + dt * 1.2);
     }
   }
 
-  // Limites do mapa (não deixa ultrapassar as boias de segurança no mar)
+  // Limites do mapa e boias de segurança no mar
   player.x = Math.max(-62, Math.min(62, player.x));
   if (player.z < -25.0) {
     player.z = -25.0;
@@ -229,7 +279,7 @@ function updateClockAndRoutine(dt) {
     player.health = Math.max(0, player.health - dt * 0.3);
   }
 
-  // Mudança de clima ocasional
+  // Mudança de clima e iluminação do céu
   if (Math.floor(prevHour) !== Math.floor(clockState.hour)) {
     const h = Math.floor(clockState.hour);
     if (h === 15 && clockState.day === 2) {
@@ -255,13 +305,11 @@ function updateClockAndRoutine(dt) {
 }
 
 function endOfDaySummary() {
-  // Penalidades por refeições puladas ou falta de exercício
   if (!player.routine.breakfast) player.health = Math.max(0, player.health - 5);
   if (!player.routine.lunch) player.health = Math.max(0, player.health - 6);
   if (!player.routine.dinner) player.health = Math.max(0, player.health - 5);
   if (player.routine.exercise < 40) player.happy = Math.max(0, player.happy - 5);
 
-  // Rendimento de investimento ou juros de saldo negativo
   if (player.invested > 0) {
     const yieldVal = Math.round(player.invested * GAME_CONFIG.dailyInvestmentRate);
     player.invested += yieldVal;
@@ -283,7 +331,6 @@ function endOfDaySummary() {
   clockState.isRaining = false;
   clockState.weather = "Sol Forte (UV Alto)";
 
-  // Reinicia rotina diária
   player.routine.breakfast = false;
   player.routine.lunch = false;
   player.routine.dinner = false;
@@ -296,7 +343,7 @@ function endOfDaySummary() {
 }
 
 // ============================================================================
-// ATIVIDADES IMERSIVAS (BARCO PIRATA, PARAGLIDER, JOGAR BOLA, NADAR)
+// ATIVIDADES IMERSIVAS (BARCO PIRATA, PARAGLIDER, JOGAR BOLA)
 // ============================================================================
 function startImmersion(newState, labelText, durationSec, rewardCallback) {
   immersion.active = true;
@@ -331,7 +378,6 @@ function updateImmersion(dt) {
     immersion.active = false;
     if (banner) banner.classList.add("hidden");
 
-    // Retorna para terra firme caso estivesse no barco ou no paraglider
     if (player.state === "boating") {
       player.x = 38;
       player.z = -14;
@@ -746,7 +792,7 @@ function updateHUD() {
   setText("hud-day", `DIA ${clockState.day} / ${GAME_CONFIG.totalDays}`);
   setText("hud-clock", `${hh}:${mm}`);
   setText("hud-weather", `☀️ ${clockState.weather}`);
-  setText("hud-room", `${player.room} • 1/30 online`);
+  setText("hud-room", `${player.room} • ${player.name}`);
 
   const finScore = Math.max(0, Math.min(100, Math.round(((player.money + player.invested) / GAME_CONFIG.initialMoney) * 85)));
   setText("hud-money", `R$ ${player.money.toLocaleString("pt-BR")}`);
@@ -818,7 +864,7 @@ function finishGame() {
     tbody.innerHTML = `
       <tr>
         <td>1º</td>
-        <td>${player.name}</td>
+        <td>${player.name} ${player.email ? "(" + player.email + ")" : ""}</td>
         <td>R$ ${player.money}</td>
         <td>R$ ${player.invested}</td>
         <td>${Math.round(player.health)}%</td>
@@ -831,8 +877,8 @@ function finishGame() {
 
 function exportCSVReport() {
   const lines = [
-    "Aluno,Sala,Saldo Final,Investido,Saude (%),Satisfacao (%),Equilibrio Geral (pts)",
-    `"${player.name}","${player.room}",${player.money},${player.invested},${Math.round(player.health)},${Math.round(player.happy)},${calculateBalancedScore()}`
+    "Aluno,Email Google,Sala,Saldo Final,Investido,Saude (%),Satisfacao (%),Equilibrio Geral (pts)",
+    `"${player.name}","${player.email}","${player.room}",${player.money},${player.invested},${Math.round(player.health)},${Math.round(player.happy)},${calculateBalancedScore()}`
   ];
   const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
   const link = document.createElement("a");
