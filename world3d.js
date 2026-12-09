@@ -1,366 +1,425 @@
 // ============================================================================
-// CENÁRIO 3D DO LITORAL (THREE.JS) — ORLA, MAR COM BOIAS, PRÉDIOS E AVATARES
+// MOTOR 3D BABYLON.JS — ORLA DE BALNEÁRIO CAMBORIÚ & ANIMAÇÕES (VERSÃO 2.0)
 // ============================================================================
+class World3D {
+  constructor(canvasId) {
+    this.canvas = document.getElementById(canvasId);
+    this.engine = new BABYLON.Engine(this.canvas, true, { preserveDrawingBuffer: true, stencil: true });
+    this.scene = new BABYLON.Scene(this.engine);
+    this.scene.clearColor = new BABYLON.Color4(0.52, 0.81, 0.98, 1);
 
-class LitoralWorld3D {
-  constructor(containerId) {
-    this.container = document.getElementById(containerId);
-    this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x7dd3fc);
-    this.scene.fog = new THREE.Fog(0x7dd3fc, 55, 140);
+    this.cameraMode = "follow"; // follow | overview | cinematic
+    this.camRadius = 24;
+    this.avatars = {};
+    this.remotePlayers = {};
+    this.outdoorSeats = { restaurante: [], cafeteria: [] };
+    this.campingSpots = [];
+    this.beachUmbrellas = {};
+    this.sunburnIndicators = {};
 
-    this.camera = new THREE.PerspectiveCamera(
-      55,
-      window.innerWidth / window.innerHeight,
-      0.1,
-      250
+    this.setupLighting();
+    this.setupCamera();
+    this.buildTerrainAndOcean();
+    this.buildSkylineAndBuildings();
+    this.buildBeachAttractions();
+
+    window.addEventListener("resize", () => this.engine.resize());
+  }
+
+  setupLighting() {
+    this.hemiLight = new BABYLON.HemisphericLight("hemi", new BABYLON.Vector3(0, 1, 0), this.scene);
+    this.hemiLight.intensity = 0.85;
+    this.hemiLight.groundColor = new BABYLON.Color3(0.35, 0.32, 0.28);
+
+    this.sunLight = new BABYLON.DirectionalLight("sun", new BABYLON.Vector3(-0.5, -1, -0.4), this.scene);
+    this.sunLight.position = new BABYLON.Vector3(40, 70, 40);
+    this.sunLight.intensity = 1.15;
+  }
+
+  setupCamera() {
+    this.camera = new BABYLON.ArcRotateCamera(
+      "mainCam",
+      -Math.PI / 2,
+      Math.PI / 3.2,
+      this.camRadius,
+      new BABYLON.Vector3(0, 2, 0),
+      this.scene
     );
-    this.camera.position.set(0, 18, 28);
-
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.shadowMap.enabled = true;
-    this.container.appendChild(this.renderer.domElement);
-
-    this.remoteAvatars = {};
-    this.beachKitGroup = null;
-    this.buoys = [];
-    this.seaMesh = null;
-
-    this.setupLights();
-    this.buildEnvironment();
-    this.buildLocations();
-
-    window.addEventListener("resize", () => this.onResize());
+    this.camera.attachControl(this.canvas, true);
+    this.camera.lowerRadiusLimit = 8;
+    this.camera.upperRadiusLimit = 85;
+    this.camera.lowerBetaLimit = 0.25;
+    this.camera.upperBetaLimit = Math.PI / 2.15;
   }
 
-  setupLights() {
-    const hemi = new THREE.HemisphereLight(0xffffff, 0xfde68a, 0.75);
-    this.scene.add(hemi);
+  cycleCameraMode() {
+    const modes = ["follow", "overview", "cinematic"];
+    const nextIdx = (modes.indexOf(this.cameraMode) + 1) % modes.length;
+    this.cameraMode = modes[nextIdx];
 
-    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.0);
-    this.sunLight.position.set(25, 45, 20);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 1024;
-    this.sunLight.shadow.mapSize.height = 1024;
-    this.scene.add(this.sunLight);
-  }
-
-  updateLightingByHour(hour) {
-    if (hour >= 18 || hour < 6) {
-      this.scene.background.setHex(0x0f172a);
-      this.scene.fog.color.setHex(0x0f172a);
-      this.sunLight.intensity = 0.35;
-    } else if (hour >= 16.5) {
-      this.scene.background.setHex(0xfb923c);
-      this.scene.fog.color.setHex(0xfb923c);
-      this.sunLight.intensity = 0.75;
-    } else {
-      this.scene.background.setHex(0x7dd3fc);
-      this.scene.fog.color.setHex(0x7dd3fc);
-      this.sunLight.intensity = 1.05;
+    if (this.cameraMode === "overview") {
+      this.camera.target = new BABYLON.Vector3(0, 2, -2);
+      this.camera.radius = 68;
+      this.camera.beta = 0.72;
+    } else if (this.cameraMode === "follow") {
+      this.camera.radius = this.camRadius;
+      this.camera.beta = Math.PI / 3.2;
     }
+    return this.cameraMode;
   }
 
-  buildEnvironment() {
-    // 1. Gramado / Área Urbana e Camping (z: -36 a -9)
-    const cityGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(90, 28),
-      new THREE.MeshLambertMaterial({ color: 0x4ade80 })
-    );
-    cityGround.rotation.x = -Math.PI / 2;
-    cityGround.position.set(0, 0, -23);
-    cityGround.receiveShadow = true;
-    this.scene.add(cityGround);
-
-    // 2. Calçadão da Orla (z: -9 a -6)
-    const boardwalk = new THREE.Mesh(
-      new THREE.PlaneGeometry(90, 3.2),
-      new THREE.MeshLambertMaterial({ color: 0xd6d3d1 })
-    );
-    boardwalk.rotation.x = -Math.PI / 2;
-    boardwalk.position.set(0, 0.03, -7.5);
-    boardwalk.receiveShadow = true;
-    this.scene.add(boardwalk);
-
-    // 3. Faixa de Areia da Praia (z: -6 a +10)
-    const sand = new THREE.Mesh(
-      new THREE.PlaneGeometry(90, 16),
-      new THREE.MeshLambertMaterial({ color: 0xfde047 })
-    );
-    sand.rotation.x = -Math.PI / 2;
-    sand.position.set(0, 0.01, 2);
-    sand.receiveShadow = true;
-    this.scene.add(sand);
-
-    // 4. Oceano (z: +10 a +42)
-    this.seaMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(90, 32, 24, 12),
-      new THREE.MeshPhongMaterial({
-        color: 0x0284c7,
-        shininess: 80,
-        transparent: true,
-        opacity: 0.9
-      })
-    );
-    this.seaMesh.rotation.x = -Math.PI / 2;
-    this.seaMesh.position.set(0, -0.05, 26);
-    this.scene.add(this.seaMesh);
-
-    // 5. Linha de Boias de Segurança no Mar (z = GAME_RULES.SEA_SAFE_Z_LIMIT)
-    const buoyGeo = new THREE.SphereGeometry(0.45, 12, 12);
-    const buoyRed = new THREE.MeshLambertMaterial({ color: 0xef4444 });
-    const buoyYellow = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
-
-    for (let x = -38; x <= 38; x += 3.5) {
-      const buoy = new THREE.Mesh(buoyGeo, Math.abs(x) % 7 === 0 ? buoyRed : buoyYellow);
-      buoy.position.set(x, 0.15, GAME_RULES.SEA_SAFE_Z_LIMIT);
-      this.scene.add(buoy);
-      this.buoys.push(buoy);
-    }
-
-    // 6. Coqueiros decorativos na orla
-    for (let x = -34; x <= 34; x += 8.5) {
-      if (Math.abs(x) < 4) continue;
-      this.createPalmTree(x, -6.2);
-    }
+  adjustZoom(delta) {
+    this.camRadius = BABYLON.Scalar.Clamp(this.camRadius + delta, 8, 85);
+    this.camera.radius = this.camRadius;
   }
 
-  createPalmTree(x, z) {
-    const group = new THREE.Group();
-    const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.35, 4.5, 8),
-      new THREE.MeshLambertMaterial({ color: 0x78350f })
-    );
-    trunk.position.y = 2.25;
-    trunk.castShadow = true;
-    group.add(trunk);
+  createLabelPlane(text, width, height, bgColor = "rgba(15,23,42,0.88)", textColor = "#ffffff", fontSize = 36) {
+    const tex = new BABYLON.DynamicTexture("lblTex_" + text, { width: 512, height: 128 }, this.scene, false);
+    tex.hasAlpha = true;
+    const ctx = tex.getContext();
+    ctx.fillStyle = bgColor;
+    ctx.beginPath();
+    ctx.roundRect(8, 8, 496, 112, 22);
+    ctx.fill();
+    ctx.strokeStyle = "#38bdf8";
+    ctx.lineWidth = 4;
+    ctx.stroke();
 
-    const leafMat = new THREE.MeshLambertMaterial({ color: 0x15803d });
-    for (let i = 0; i < 5; i++) {
-      const leaf = new THREE.Mesh(new THREE.ConeGeometry(1.3, 2.4, 5), leafMat);
-      leaf.position.y = 4.6;
-      leaf.rotation.z = 0.9;
-      leaf.rotation.y = (i * Math.PI * 2) / 5;
-      group.add(leaf);
-    }
-    group.position.set(x, 0, z);
-    this.scene.add(group);
-  }
-
-  buildLocations() {
-    MAP_LOCATIONS.forEach((loc) => {
-      const group = new THREE.Group();
-
-      // Estrutura principal do local
-      let h = 3.2, w = 5.2, d = 4.4;
-      if (loc.id === "hotel") { h = 8.5; w = 7.5; d = 5.5; }
-      if (loc.id === "camping") { h = 1.6; w = 5.5; d = 5.0; }
-      if (loc.id === "beachtennis" || loc.id === "ginasio") { h = 0.3; w = 6.5; d = 4.5; }
-      if (loc.id === "guardavidas") { h = 3.6; w = 2.2; d = 2.2; }
-
-      const building = new THREE.Mesh(
-        new THREE.BoxGeometry(w, h, d),
-        new THREE.MeshLambertMaterial({ color: loc.color })
-      );
-      building.position.y = h / 2;
-      building.castShadow = true;
-      building.receiveShadow = true;
-      group.add(building);
-
-      // Roda Gigante decorativa no Pier
-      if (loc.id === "passeios") {
-        const wheel = new THREE.Mesh(
-          new THREE.TorusGeometry(3.4, 0.25, 8, 24),
-          new THREE.MeshLambertMaterial({ color: 0xf43f5e })
-        );
-        wheel.position.set(0, 5.2, 0);
-        group.add(wheel);
-      }
-
-      // Anel luminoso no chão indicando zona de interação
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(loc.radius - 0.35, loc.radius, 32),
-        new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide })
-      );
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.06;
-      group.add(ring);
-
-      group.position.set(loc.x, 0, loc.z);
-      this.scene.add(group);
-    });
-  }
-
-  // Cria modelo articulado humano estilizado
-  createHumanAvatar(colorHex, labelName) {
-    const group = new THREE.Group();
-    const bodyMat = new THREE.MeshLambertMaterial({ color: colorHex });
-    const skinMat = new THREE.MeshLambertMaterial({ color: 0xfdba74 });
-
-    // Tronco
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.9, 1.15, 0.5), bodyMat);
-    torso.position.y = 1.45;
-    torso.castShadow = true;
-    group.add(torso);
-
-    // Cabeça
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.36, 14, 14), skinMat);
-    head.position.y = 2.35;
-    head.castShadow = true;
-    group.add(head);
-
-    // Pernas
-    const legGeo = new THREE.BoxGeometry(0.32, 0.85, 0.35);
-    const leftLeg = new THREE.Mesh(legGeo, bodyMat);
-    leftLeg.position.set(-0.24, 0.45, 0);
-    const rightLeg = new THREE.Mesh(legGeo, bodyMat);
-    rightLeg.position.set(0.24, 0.45, 0);
-    group.add(leftLeg, rightLeg);
-
-    // Braços
-    const armGeo = new THREE.BoxGeometry(0.25, 0.9, 0.25);
-    const leftArm = new THREE.Mesh(armGeo, skinMat);
-    leftArm.position.set(-0.62, 1.45, 0);
-    const rightArm = new THREE.Mesh(armGeo, skinMat);
-    rightArm.position.set(0.62, 1.45, 0);
-    group.add(leftArm, rightArm);
-
-    // Placa com o nome sobre a cabeça
-    const canvas = document.createElement("canvas");
-    canvas.width = 256;
-    canvas.height = 64;
-    const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "rgba(15, 23, 42, 0.78)";
-    ctx.fillRect(10, 10, 236, 44);
-    ctx.fillStyle = "#ffffff";
-    ctx.font = "bold 24px sans-serif";
+    ctx.font = `bold ${fontSize}px Segoe UI, sans-serif`;
+    ctx.fillStyle = textColor;
     ctx.textAlign = "center";
-    ctx.fillText(labelName || "Aluno", 128, 40);
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, 256, 66);
+    tex.update();
 
-    const spriteTex = new THREE.CanvasTexture(canvas);
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: spriteTex }));
-    sprite.position.y = 3.15;
-    sprite.scale.set(2.6, 0.65, 1);
-    group.add(sprite);
+    const mat = new BABYLON.StandardMaterial("lblMat_" + text, this.scene);
+    mat.diffuseTexture = tex;
+    mat.emissiveTexture = tex;
+    mat.opacityTexture = tex;
+    mat.backFaceCulling = false;
 
-    group.userData = { torso, head, leftLeg, rightLeg, leftArm, rightArm };
-    return group;
+    const plane = BABYLON.MeshBuilder.CreatePlane("lbl_" + text, { width, height }, this.scene);
+    plane.material = mat;
+    plane.billboardMode = BABYLON.Mesh.BILLBOARDMODE_Y;
+    return plane;
   }
 
-  initLocalPlayer(colorHex, name) {
-    this.localAvatar = this.createHumanAvatar(colorHex, name);
-    this.localAvatar.position.set(0, 0, -7.5);
-    this.scene.add(this.localAvatar);
-  }
+  buildTerrainAndOcean() {
+    // 1. Área Urbana / Calçadão Avenida Atlântica (z de -1.5 a +35)
+    const urbanGround = BABYLON.MeshBuilder.CreateGround("urban", { width: 140, height: 38 }, this.scene);
+    urbanGround.position = new BABYLON.Vector3(0, 0.08, 17);
+    const urbanMat = new BABYLON.StandardMaterial("urbanMat", this.scene);
+    urbanMat.diffuseColor = new BABYLON.Color3(0.28, 0.31, 0.36);
+    urbanGround.material = urbanMat;
 
-  updateLocalPlayer(x, z, rotY, isMoving, isDragging, timeSec) {
-    if (!this.localAvatar) return;
-    this.localAvatar.position.set(x, z > 10 ? -0.35 : 0, z);
-    this.localAvatar.rotation.y = rotY;
+    // Ciclovia vermelha no calçadão
+    const bikeLane = BABYLON.MeshBuilder.CreateBox("bikeLane", { width: 136, height: 0.04, depth: 1.6 }, this.scene);
+    bikeLane.position = new BABYLON.Vector3(0, 0.11, 1.5);
+    const bikeMat = new BABYLON.StandardMaterial("bikeMat", this.scene);
+    bikeMat.diffuseColor = new BABYLON.Color3(0.75, 0.18, 0.18);
+    bikeLane.material = bikeMat;
 
-    const { torso, head, leftLeg, rightLeg, leftArm, rightArm } = this.localAvatar.userData;
+    // 2. Faixa de Areia Dourada (z de -19 a -1.5)
+    const sandGround = BABYLON.MeshBuilder.CreateGround("sand", { width: 140, height: 18 }, this.scene);
+    sandGround.position = new BABYLON.Vector3(0, 0.04, -10.2);
+    const sandMat = new BABYLON.StandardMaterial("sandMat", this.scene);
+    sandMat.diffuseColor = new BABYLON.Color3(0.93, 0.84, 0.62);
+    sandGround.material = sandMat;
 
-    // Postura "andando se arrastando" quando perdeu horário da refeição
-    if (isDragging) {
-      torso.rotation.x = 0.45;
-      head.position.z = 0.35;
-      head.position.y = 2.15;
-    } else {
-      torso.rotation.x = 0;
-      head.position.z = 0;
-      head.position.y = 2.35;
+    // 3. Oceano Atlântico (z de -55 a -18.5)
+    this.ocean = BABYLON.MeshBuilder.CreateGround("ocean", { width: 160, height: 42, subdivisions: 24 }, this.scene);
+    this.ocean.position = new BABYLON.Vector3(0, -0.05, -38);
+    const oceanMat = new BABYLON.StandardMaterial("oceanMat", this.scene);
+    oceanMat.diffuseColor = new BABYLON.Color3(0.02, 0.45, 0.68);
+    oceanMat.specularColor = new BABYLON.Color3(0.5, 0.8, 1);
+    oceanMat.alpha = 0.92;
+    this.ocean.material = oceanMat;
+
+    // 4. Linha de Boias de Segurança (z = -25.2)
+    for (let x = -56; x <= 56; x += 7) {
+      const buoy = BABYLON.MeshBuilder.CreateSphere("buoy_" + x, { diameter: 0.65 }, this.scene);
+      buoy.position = new BABYLON.Vector3(x, 0.15, -25.2);
+      const bMat = new BABYLON.StandardMaterial("bMat_" + x, this.scene);
+      bMat.diffuseColor = x % 14 === 0 ? new BABYLON.Color3(0.95, 0.2, 0.2) : new BABYLON.Color3(0.98, 0.8, 0.1);
+      buoy.material = bMat;
     }
 
-    if (isMoving) {
-      const speed = isDragging ? 4 : 9;
-      const swing = Math.sin(timeSec * speed) * 0.55;
-      leftLeg.rotation.x = swing;
-      rightLeg.rotation.x = -swing;
-      leftArm.rotation.x = -swing * 0.7;
-      rightArm.rotation.x = swing * 0.7;
-    } else {
-      leftLeg.rotation.x = 0;
-      rightLeg.rotation.x = 0;
-      leftArm.rotation.x = 0;
-      rightArm.rotation.x = 0;
-    }
+    // 5. Coqueiros ao longo da orla
+    for (let x = -50; x <= 50; x += 12) {
+      if (Math.abs(x) < 4) continue;
+      const trunk = BABYLON.MeshBuilder.CreateCylinder("palmT_" + x, { height: 5.5, diameterTop: 0.25, diameterBottom: 0.42 }, this.scene);
+      trunk.position = new BABYLON.Vector3(x, 2.8, -1.2);
+      const tMat = new BABYLON.StandardMaterial("tMat", this.scene);
+      tMat.diffuseColor = new BABYLON.Color3(0.45, 0.3, 0.18);
+      trunk.material = tMat;
 
-    // Câmera segue suavemente o jogador
-    this.camera.position.x += (x - this.camera.position.x) * 0.1;
-    this.camera.position.z += (z + 18 - this.camera.position.z) * 0.1;
-    this.camera.lookAt(x, 1.2, z - 2);
+      const crown = BABYLON.MeshBuilder.CreateSphere("palmC_" + x, { diameterX: 3.4, diameterY: 1.4, diameterZ: 3.4 }, this.scene);
+      crown.position = new BABYLON.Vector3(x, 5.6, -1.2);
+      const cMat = new BABYLON.StandardMaterial("cMat", this.scene);
+      cMat.diffuseColor = new BABYLON.Color3(0.12, 0.55, 0.22);
+      crown.material = cMat;
+    }
   }
 
-  // Monta Guarda-Sol e Cadeira na areia
-  deployBeachKit(x, z) {
-    if (this.beachKitGroup) {
-      this.scene.remove(this.beachKitGroup);
-    }
-    const group = new THREE.Group();
+  buildSkylineAndBuildings() {
+    // Arranha-céus decorativos inspirados em Balneário Camboriú ao fundo
+    const towers = [
+      { x: -30, z: 28, w: 8, d: 8, h: 48, name: "ONE TOWER SKYLINE" },
+      { x: -12, z: 29, w: 9, d: 8, h: 54, name: "YACHTHOUSE RESIDENCE" },
+      { x: 6, z: 29, w: 8, d: 8, h: 44, name: "INFINITY COAST" },
+      { x: 26, z: 29, w: 9, d: 8, h: 50, name: "EPIC TOWER BC" },
+      { x: 44, z: 29, w: 8, d: 8, h: 42, name: "SPLENDIA TOWER" }
+    ];
 
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.08, 2.8, 8),
-      new THREE.MeshLambertMaterial({ color: 0xffffff })
-    );
-    pole.position.y = 1.4;
-    group.add(pole);
+    towers.forEach((t, idx) => {
+      const box = BABYLON.MeshBuilder.CreateBox("skyTower_" + idx, { width: t.w, height: t.h, depth: t.d }, this.scene);
+      box.position = new BABYLON.Vector3(t.x, t.h / 2, t.z);
+      const mat = new BABYLON.StandardMaterial("skyMat_" + idx, this.scene);
+      mat.diffuseColor = new BABYLON.Color3(0.16, 0.28, 0.44);
+      mat.specularColor = new BABYLON.Color3(0.6, 0.85, 1);
+      box.material = mat;
 
-    const canopy = new THREE.Mesh(
-      new THREE.ConeGeometry(2.3, 0.9, 12),
-      new THREE.MeshLambertMaterial({ color: 0xef4444 })
-    );
-    canopy.position.y = 2.7;
-    group.add(canopy);
+      const sign = this.createLabelPlane(t.name, 9.5, 2.2, "rgba(15,23,42,0.8)", "#7dd3fc", 30);
+      sign.position = new BABYLON.Vector3(t.x, t.h + 2.2, t.z);
+    });
 
-    const chair = new THREE.Mesh(
-      new THREE.BoxGeometry(1.0, 0.5, 1.1),
-      new THREE.MeshLambertMaterial({ color: 0x0284c7 })
-    );
-    chair.position.set(0.8, 0.25, 0.4);
-    group.add(chair);
+    // Construção de todos os locais interativos definidos no config.js
+    LOCATIONS.forEach((loc) => {
+      if (loc.type === "building") {
+        const mesh = BABYLON.MeshBuilder.CreateBox(loc.id, { width: loc.width, height: loc.height, depth: loc.depth }, this.scene);
+        mesh.position = new BABYLON.Vector3(loc.x, loc.height / 2, loc.z);
+        const mat = new BABYLON.StandardMaterial("mat_" + loc.id, this.scene);
+        mat.diffuseColor = BABYLON.Color3.FromHexString(loc.color);
+        mesh.material = mat;
 
-    group.position.set(x, 0, z);
-    this.scene.add(group);
-    this.beachKitGroup = group;
-    return { x, z };
-  }
+        // Placa suspensa com o nome do prédio
+        const label = this.createLabelPlane(loc.label, 9.2, 2.2);
+        label.position = new BABYLON.Vector3(loc.x, loc.height + 2.4, loc.z);
 
-  syncRemotePlayers(playersMap, localUid) {
-    // Remove avatares que saíram
-    Object.keys(this.remoteAvatars).forEach((uid) => {
-      if (!playersMap[uid] || uid === localUid) {
-        this.scene.remove(this.remoteAvatars[uid]);
-        delete this.remoteAvatars[uid];
+        // Piscina exclusiva no Grand Hotel Atlântico
+        if (loc.hasPool) {
+          const poolDeck = BABYLON.MeshBuilder.CreateBox("hotelPoolDeck", { width: 8, height: 0.3, depth: 5 }, this.scene);
+          poolDeck.position = new BABYLON.Vector3(loc.x + 9.5, 0.2, loc.z);
+          const water = BABYLON.MeshBuilder.CreateBox("hotelPoolWater", { width: 6.8, height: 0.35, depth: 3.8 }, this.scene);
+          water.position = new BABYLON.Vector3(loc.x + 9.5, 0.24, loc.z);
+          const wMat = new BABYLON.StandardMaterial("poolWMat", this.scene);
+          wMat.diffuseColor = new BABYLON.Color3(0.05, 0.75, 0.95);
+          water.material = wMat;
+        }
+
+        // Mesas externas com guarda-sol no Restaurante e Cafeteria
+        if (loc.hasOutdoorTables) {
+          for (let i = -1; i <= 1; i++) {
+            const tx = loc.x + i * 2.8;
+            const tz = loc.z - loc.depth / 2 - 2.2;
+            const table = BABYLON.MeshBuilder.CreateCylinder(`tbl_${loc.id}_${i}`, { height: 0.85, diameter: 1.3 }, this.scene);
+            table.position = new BABYLON.Vector3(tx, 0.5, tz);
+            const tMat = new BABYLON.StandardMaterial("tblMat", this.scene);
+            tMat.diffuseColor = new BABYLON.Color3(0.95, 0.95, 0.95);
+            table.material = tMat;
+
+            this.outdoorSeats[loc.id].push({ x: tx - 0.85, y: 0.45, z: tz });
+          }
+        }
+      } else if (loc.type === "camping") {
+        for (let i = -1; i <= 1; i++) {
+          const cx = loc.x + i * 3.5;
+          const cz = loc.z;
+          const tent = BABYLON.MeshBuilder.CreateCylinder("tent_" + i, { diameterTop: 0, diameterBottom: 2.8, height: 1.9, tessellation: 4 }, this.scene);
+          tent.position = new BABYLON.Vector3(cx, 1.0, cz);
+          const tMat = new BABYLON.StandardMaterial("tentMat", this.scene);
+          tMat.diffuseColor = new BABYLON.Color3(0.15, 0.65, 0.35);
+          tent.material = tMat;
+          this.campingSpots.push({ x: cx, z: cz - 1.5 });
+        }
+        const label = this.createLabelPlane(loc.label, 8, 2);
+        label.position = new BABYLON.Vector3(loc.x, 4.5, loc.z);
+      } else if (loc.type !== "ferris" && loc.type !== "hill" && loc.type !== "pier") {
+        const kiosk = BABYLON.MeshBuilder.CreateBox(loc.id, { width: loc.width, height: loc.height, depth: loc.depth }, this.scene);
+        kiosk.position = new BABYLON.Vector3(loc.x, loc.height / 2 + 0.1, loc.z);
+        const kMat = new BABYLON.StandardMaterial("kMat_" + loc.id, this.scene);
+        kMat.diffuseColor = BABYLON.Color3.FromHexString(loc.color);
+        kiosk.material = kMat;
+
+        const label = this.createLabelPlane(loc.label, 7.2, 1.8);
+        label.position = new BABYLON.Vector3(loc.x, loc.height + 2.0, loc.z);
       }
     });
+  }
 
-    // Atualiza ou cria colegas na sala
-    Object.entries(playersMap).forEach(([uid, data]) => {
-      if (uid === localUid || !data) return;
-      if (!this.remoteAvatars[uid]) {
-        const av = this.createHumanAvatar(data.color || "#0ea5e9", data.name || "Colega");
-        this.scene.add(av);
-        this.remoteAvatars[uid] = av;
+  buildBeachAttractions() {
+    // 1. Roda Gigante Big Wheel (girando continuamente)
+    const fwLoc = LOCATIONS.find((l) => l.id === "rodagigante");
+    if (fwLoc) {
+      const stand = BABYLON.MeshBuilder.CreateCylinder("fwStand", { height: 14, diameter: 1.4 }, this.scene);
+      stand.position = new BABYLON.Vector3(fwLoc.x, 7, fwLoc.z);
+
+      this.ferrisWheel = BABYLON.MeshBuilder.CreateTorus("ferrisWheel", { diameter: 21, thickness: 0.7, tessellation: 32 }, this.scene);
+      this.ferrisWheel.position = new BABYLON.Vector3(fwLoc.x, 14, fwLoc.z);
+      this.ferrisWheel.rotation.y = Math.PI / 2;
+      const fwMat = new BABYLON.StandardMaterial("fwMat", this.scene);
+      fwMat.diffuseColor = new BABYLON.Color3(0.95, 0.25, 0.6);
+      fwMat.emissiveColor = new BABYLON.Color3(0.3, 0.05, 0.2);
+      this.ferrisWheel.material = fwMat;
+
+      const label = this.createLabelPlane(fwLoc.label, 8.5, 2.1);
+      label.position = new BABYLON.Vector3(fwLoc.x, 26.5, fwLoc.z);
+    }
+
+    // 2. Morro do Careca & Rampa Paraglider
+    const hillLoc = LOCATIONS.find((l) => l.id === "paraglider");
+    if (hillLoc) {
+      const hill = BABYLON.MeshBuilder.CreateCylinder("morroCareca", { diameterTop: 6, diameterBottom: 22, height: 18, tessellation: 16 }, this.scene);
+      hill.position = new BABYLON.Vector3(hillLoc.x, 9, hillLoc.z);
+      const hMat = new BABYLON.StandardMaterial("hillMat", this.scene);
+      hMat.diffuseColor = new BABYLON.Color3(0.13, 0.45, 0.2);
+      hill.material = hMat;
+
+      const label = this.createLabelPlane(hillLoc.label, 8.5, 2.1);
+      label.position = new BABYLON.Vector3(hillLoc.x, 20.5, hillLoc.z);
+    }
+
+    // 3. Pier e Barco Pirata navegando além das boias
+    const pierLoc = LOCATIONS.find((l) => l.id === "barcopirata");
+    if (pierLoc) {
+      const pier = BABYLON.MeshBuilder.CreateBox("pierWood", { width: 3.2, height: 0.4, depth: 12 }, this.scene);
+      pier.position = new BABYLON.Vector3(pierLoc.x, 0.35, -18);
+      const pMat = new BABYLON.StandardMaterial("pierMat", this.scene);
+      pMat.diffuseColor = new BABYLON.Color3(0.45, 0.26, 0.12);
+      pier.material = pMat;
+
+      this.pirateShip = BABYLON.MeshBuilder.CreateBox("pirateHull", { width: 7.5, height: 2.2, depth: 3.2 }, this.scene);
+      this.pirateShip.position = new BABYLON.Vector3(28, 0.8, -31);
+      const sMat = new BABYLON.StandardMaterial("shipMat", this.scene);
+      sMat.diffuseColor = new BABYLON.Color3(0.32, 0.16, 0.08);
+      this.pirateShip.material = sMat;
+
+      const sail = BABYLON.MeshBuilder.CreateBox("pirateSail", { width: 0.3, height: 4.5, depth: 3.2 }, this.scene);
+      sail.parent = this.pirateShip;
+      sail.position = new BABYLON.Vector3(0, 3.2, 0);
+      const sailMat = new BABYLON.StandardMaterial("sailMat", this.scene);
+      sailMat.diffuseColor = new BABYLON.Color3(0.1, 0.1, 0.12);
+      sail.material = sailMat;
+
+      const label = this.createLabelPlane(pierLoc.label, 8.2, 2.0);
+      label.position = new BABYLON.Vector3(pierLoc.x, 4.2, pierLoc.z);
+    }
+  }
+
+  createOrUpdateAvatar(id, data, isLocal = false) {
+    let av = this.avatars[id];
+    if (!av) {
+      const root = new BABYLON.TransformNode("avRoot_" + id, this.scene);
+
+      const body = BABYLON.MeshBuilder.CreateCylinder("avBody_" + id, { height: 1.1, diameterTop: 0.48, diameterBottom: 0.56 }, this.scene);
+      body.parent = root;
+      body.position.y = 0.75;
+      const bMat = new BABYLON.StandardMaterial("avBMat_" + id, this.scene);
+      bMat.diffuseColor = BABYLON.Color3.FromHexString(data.color || "#2563eb");
+      body.material = bMat;
+
+      const head = BABYLON.MeshBuilder.CreateSphere("avHead_" + id, { diameter: 0.52 }, this.scene);
+      head.parent = root;
+      head.position.y = 1.55;
+      const hMat = new BABYLON.StandardMaterial("avHMat_" + id, this.scene);
+      hMat.diffuseColor = new BABYLON.Color3(0.96, 0.78, 0.64);
+      head.material = hMat;
+
+      const surfboard = BABYLON.MeshBuilder.CreateBox("surf_" + id, { width: 0.7, height: 0.08, depth: 2.1 }, this.scene);
+      surfboard.parent = root;
+      surfboard.position.y = 0.08;
+      const sbMat = new BABYLON.StandardMaterial("sbMat_" + id, this.scene);
+      sbMat.diffuseColor = new BABYLON.Color3(0.98, 0.8, 0.1);
+      surfboard.material = sbMat;
+      surfboard.setEnabled(false);
+
+      const glider = BABYLON.MeshBuilder.CreateBox("glider_" + id, { width: 4.2, height: 0.15, depth: 1.8 }, this.scene);
+      glider.parent = root;
+      glider.position.y = 2.6;
+      const gMat = new BABYLON.StandardMaterial("gMat_" + id, this.scene);
+      gMat.diffuseColor = new BABYLON.Color3(0.95, 0.3, 0.15);
+      glider.material = gMat;
+      glider.setEnabled(false);
+
+      const nameTag = this.createLabelPlane(data.name || "Aluno", 4.2, 1.0, "rgba(15,23,42,0.75)", "#ffffff", 34);
+      nameTag.parent = root;
+      nameTag.position.y = 2.35;
+
+      av = { root, body, head, hMat, surfboard, glider };
+      this.avatars[id] = av;
+    }
+
+    av.root.position.set(data.x || 0, data.y || 0.22, data.z || 4);
+    av.root.rotation.y = data.rotY || 0;
+
+    // Estados visuais: surfando, nadando, voando de paraglider ou insolação (pele avermelhada)
+    av.surfboard.setEnabled(data.state === "surfing");
+    av.glider.setEnabled(data.state === "paragliding");
+    av.body.position.y = data.state === "swimming" ? 0.25 : 0.75;
+    av.head.position.y = data.state === "swimming" ? 0.95 : 1.55;
+
+    if ((data.sunburn || 0) > 60) {
+      av.hMat.diffuseColor = new BABYLON.Color3(0.92, 0.32, 0.32);
+    } else {
+      av.hMat.diffuseColor = new BABYLON.Color3(0.96, 0.78, 0.64);
+    }
+
+    if (isLocal && this.cameraMode === "follow") {
+      this.camera.target = new BABYLON.Vector3(av.root.position.x, av.root.position.y + 1.4, av.root.position.z);
+    }
+  }
+
+  removeRemoteAvatar(id) {
+    if (this.avatars[id]) {
+      this.avatars[id].root.dispose();
+      delete this.avatars[id];
+    }
+  }
+
+  updateAtmosphere(hour, isRaining) {
+    if (isRaining) {
+      this.scene.clearColor = new BABYLON.Color4(0.32, 0.38, 0.45, 1);
+      this.sunLight.intensity = 0.45;
+      this.hemiLight.intensity = 0.55;
+      return;
+    }
+
+    if (hour >= 6 && hour < 17) {
+      this.scene.clearColor = new BABYLON.Color4(0.45, 0.78, 0.98, 1);
+      this.sunLight.intensity = 1.2;
+      this.hemiLight.intensity = 0.85;
+    } else if (hour >= 17 && hour < 19.5) {
+      this.scene.clearColor = new BABYLON.Color4(0.92, 0.52, 0.32, 1);
+      this.sunLight.intensity = 0.85;
+      this.hemiLight.intensity = 0.7;
+    } else {
+      this.scene.clearColor = new BABYLON.Color4(0.05, 0.08, 0.18, 1);
+      this.sunLight.intensity = 0.25;
+      this.hemiLight.intensity = 0.45;
+    }
+  }
+
+  startRenderLoop(onTick) {
+    let lastTime = performance.now();
+    this.engine.runRenderLoop(() => {
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - lastTime) / 1000);
+      lastTime = now;
+
+      // Animação contínua da Roda Gigante e do Barco Pirata
+      if (this.ferrisWheel) {
+        this.ferrisWheel.rotation.x += dt * 0.28;
       }
-      const av = this.remoteAvatars[uid];
-      av.position.x += ((data.x || 0) - av.position.x) * 0.25;
-      av.position.z += ((data.z || -7.5) - av.position.z) * 0.25;
-      av.rotation.y = data.rotY || 0;
-    });
-  }
+      if (this.pirateShip) {
+        this.pirateShip.position.x = Math.sin(now * 0.00035) * 32;
+        this.pirateShip.rotation.z = Math.sin(now * 0.0025) * 0.05;
+      }
+      if (this.cameraMode === "cinematic") {
+        this.camera.alpha += dt * 0.18;
+      }
 
-  animateScene(timeSec) {
-    // Balanço suave das boias no mar
-    this.buoys.forEach((b, idx) => {
-      b.position.y = 0.12 + Math.sin(timeSec * 3 + idx) * 0.08;
+      if (onTick) onTick(dt);
+      this.scene.render();
     });
-    this.renderer.render(this.scene, this.camera);
-  }
-
-  onResize() {
-    this.camera.aspect = window.innerWidth / window.innerHeight;
-    this.camera.updateProjectionMatrix();
-    this.renderer.setSize(window.innerWidth, window.innerHeight);
   }
 }
