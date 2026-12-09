@@ -151,8 +151,10 @@ function bindUIEvents() {
   document.getElementById("btn-restart").addEventListener("click", () => location.reload());
 
   window.addEventListener("keydown", (e) => {
-    keys[e.key.toLowerCase()] = true;
-    if (e.key.toLowerCase() === "c" && world) {
+    if (!e.key) return;
+    const k = e.key.toLowerCase();
+    keys[k] = true;
+    if (k === "c" && world) {
       document.getElementById("btn-cam-mode").click();
     }
     if ((e.key === "e" || e.key === "Enter") && nearestLocation && document.getElementById("game-modal").classList.contains("hidden")) {
@@ -160,6 +162,7 @@ function bindUIEvents() {
     }
   });
   window.addEventListener("keyup", (e) => {
+    if (!e.key) return;
     keys[e.key.toLowerCase()] = false;
   });
 }
