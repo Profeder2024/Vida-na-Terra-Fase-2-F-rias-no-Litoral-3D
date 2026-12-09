@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vida na Terra — Fase 2: Férias no Litoral 3D</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- Three.js (Gráficos 3D) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <!-- Firebase Compat SDK (Auth + Realtime Database) -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+</head>
+<body>
+  <!-- TELA DE ENTRADA / LOBBY -->
+  <div id="login-screen" class="overlay-screen">
+    <div class="login-card">
+      <div class="badge-phase">VIDA NA TERRA • FASE 2</div>
+      <h1>🏖️ Férias no Litoral 3D</h1>
+      <p class="subtitle">Simulador de Equilíbrio: <strong>Finanças • Saúde • Satisfação</strong></p>
+
+      <div class="form-group">
+        <label for="player-name">Seu Nome (Aluno)</label>
+        <input type="text" id="player-name" maxlength="20" placeholder="Ex.: Ana Clara" />
+      </div>
+
+      <div class="form-row">
+        <div class="form-group">
+          <label for="room-select">Sala de Aula (máx. 12/sala)</label>
+          <select id="room-select">
+            <option value="sala-1">Sala 01 (Litoral Norte)</option>
+            <option value="sala-2">Sala 02 (Litoral Central)</option>
+            <option value="sala-3">Sala 03 (Litoral Sul)</option>
+            <option value="sala-4">Sala 04 (Ilha Bela)</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label for="avatar-color">Cor do Avatar</label>
+          <select id="avatar-color">
+            <option value="#2563eb">Azul Oceano</option>
+            <option value="#dc2626">Vermelho Coral</option>
+            <option value="#16a34a">Verde Água</option>
+            <option value="#d97706">Amarelo Sol</option>
+            <option value="#9333ea">Roxo Pôr-do-Sol</option>
+            <option value="#0891b2">Turquesa</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="rules-summary">
+        <div>💰 <strong>Orçamento Inicial:</strong> R$ 3.500,00 para 3 dias de férias</div>
+        <div>🍽️ <strong>Refeições:</strong> Café (até 10h), Almoço (até 14h), Jantar (até 21h)</div>
+        <div>☀️ <strong>Sol & Mar:</strong> Máx. 1h sem proteção; respeite as boias do Guarda-Vidas!</div>
+        <div>⚖️ <strong>Objetivo:</strong> Terminar os 3 dias no azul com alto Equilíbrio.</div>
+      </div>
+
+      <button id="btn-start" class="btn-primary">Entrar na Praia 3D</button>
+      <div id="login-status" class="status-text">Conectando ao servidor...</div>
+    </div>
+  </div>
+
+  <!-- CANVAS 3D -->
+  <div id="game-container"></div>
+
+  <!-- HUD SUPERIOR -->
+  <div id="hud" class="hidden">
+    <div class="hud-top">
+      <!-- Relógio e Dia -->
+      <div class="hud-box clock-box">
+        <div class="day-label" id="hud-day">DIA 1 / 3</div>
+        <div class="time-value" id="hud-time">07:30</div>
+        <div class="room-tag" id="hud-room">Sala 01 • 1/12 online</div>
+      </div>
+
+      <!-- 3 Pilares do Equilíbrio -->
+      <div class="hud-box pillars-box">
+        <div class="pillar">
+          <div class="pillar-header">
+            <span>💰 Finanças</span>
+            <strong id="hud-money">R$ 3.500,00</strong>
+          </div>
+          <div class="bar-bg"><div id="bar-finance" class="bar-fill finance" style="width: 80%"></div></div>
+          <small id="hud-invest">Investido: R$ 0 | Dívida: R$ 0</small>
+        </div>
+
+        <div class="pillar">
+          <div class="pillar-header">
+            <span>❤️ Vida & Saúde</span>
+            <strong id="hud-health-val">100%</strong>
+          </div>
+          <div class="bar-bg"><div id="bar-health" class="bar-fill health" style="width: 100%"></div></div>
+          <small id="hud-health-status">Saudável • Sol: 0/60m</small>
+        </div>
+
+        <div class="pillar">
+          <div class="pillar-header">
+            <span>😄 Satisfação</span>
+            <strong id="hud-sat-val">60%</strong>
+          </div>
+          <div class="bar-bg"><div id="bar-sat" class="bar-fill sat" style="width: 60%"></div></div>
+          <small id="hud-balance-score">Equilíbrio Geral: 81 pts</small>
+        </div>
+      </div>
+
+      <!-- Checklist Diário & Necessidades -->
+      <div class="hud-box checklist-box">
+        <div class="check-title">Rotina de Hoje</div>
+        <div class="check-grid">
+          <span id="chk-cafe" class="chk-item pending">☕ Café (10h)</span>
+          <span id="chk-almoco" class="chk-item pending">🍽️ Almoço (14h)</span>
+          <span id="chk-jantar" class="chk-item pending">🍲 Jantar (21h)</span>
+          <span id="chk-exercicio" class="chk-item pending">🏃 Exercício</span>
+          <span id="chk-sono" class="chk-item pending">🛏️ Dormir</span>
+          <span id="chk-banheiro" class="chk-item ok">🚻 Banheiro OK</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Alertas Centrais (Apito Guarda-Vidas, Insolação, Fome, Banheiro) -->
+    <div id="alert-banner" class="alert-banner hidden"></div>
+
+    <!-- Barra de Ação / Progresso (Refeições 12s, Sono 12s, Trabalho Ambulante) -->
+    <div id="action-progress" class="action-progress hidden">
+      <div id="action-progress-label">Realizando ação...</div>
+      <div class="progress-track"><div id="action-progress-fill" class="progress-fill"></div></div>
+    </div>
+
+    <!-- Prompt de Interação ao chegar perto de um local -->
+    <div id="interaction-prompt" class="interaction-prompt hidden">
+      <strong id="prompt-title">Local</strong>
+      <span id="prompt-desc">Pressione [E] ou clique para interagir</span>
+      <button id="btn-interact" class="btn-interact">Abrir Local (E)</button>
+    </div>
+
+    <!-- HUD Inferior: Inventário, Atalhos e Ranking ao Vivo -->
+    <div class="hud-bottom">
+      <div class="hud-box inventory-box">
+        <div class="inv-title">🎒 Mochila & Proteção:</div>
+        <div id="inventory-list" class="inv-items">Nenhum item comprado ainda</div>
+      </div>
+
+      <div class="hud-controls">
+        <button id="btn-beach-setup" class="btn-small" title="Montar Guarda-Sol e Cadeira na areia">⛱️ Montar Kit Praia</button>
+        <button id="btn-sunscreen" class="btn-small" title="Passar Protetor Solar">🧴 Passar Protetor</button>
+        <button id="btn-cooler-eat" class="btn-small" title="Comer lanche da Caixa Térmica">🧊 Comer do Cooler</button>
+        <button id="btn-ranking-toggle" class="btn-small">🏆 Ranking Sala</button>
+        <button id="btn-audio-toggle" class="btn-small">🔊 Som</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL DE LOCAL / INTERAÇÃO -->
+  <div id="location-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="modal-title">Nome do Local</h2>
+        <button id="modal-close" class="btn-close">✕</button>
+      </div>
+      <p id="modal-subtitle" class="modal-subtitle"></p>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- MODAL DE RANKING AO VIVO / PÓDIO FINAL -->
+  <div id="ranking-modal" class="modal-backdrop hidden">
+    <div class="modal-card ranking-card">
+      <div class="modal-header">
+        <h2 id="ranking-title">🏆 Classificação da Sala — Equilíbrio</h2>
+        <button id="ranking-close" class="btn-close">✕</button>
+      </div>
+      <p id="ranking-subtitle" class="modal-subtitle">Fórmula: (Finanças × 35%) + (Saúde × 35%) + (Satisfação × 30%)</p>
+      <div class="table-wrap">
+        <table class="ranking-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Aluno</th>
+              <th>Equilíbrio</th>
+              <th>Saldo Final</th>
+              <th>Finanças</th>
+              <th>Saúde</th>
+              <th>Satisfação</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="ranking-tbody"></tbody>
+        </table>
+      </div>
+      <div id="final-actions" class="final-actions hidden">
+        <button id="btn-play-again" class="btn-primary">Jogar Novamente</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Controles de Toque Mobile -->
+  <div id="mobile-controls" class="mobile-controls hidden">
+    <div class="dpad">
+      <button data-dir="up">▲</button>
+      <div class="dpad-mid">
+        <button data-dir="left">◀</button>
+        <button data-dir="down">▼</button>
+        <button data-dir="right">▶</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="audio.js"></script>
+  <script src="world3d.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
