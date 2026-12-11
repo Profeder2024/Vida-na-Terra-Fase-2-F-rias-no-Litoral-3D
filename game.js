@@ -1,888 +1,1046 @@
 // ============================================================================
-// LÓGICA PRINCIPAL, AUTENTICAÇÃO GOOGLE, ROTINA & FINANÇAS — VERSÃO 2.2
+// LÓGICA PRINCIPAL DO SIMULADOR MULTIPLAYER 3D — VERSÃO 3.0
 // ============================================================================
-let world = null;
-let gameStarted = false;
-let gameEnded = false;
-let nearestLocation = null;
-let keys = {};
+class LifeSimGame {
+  constructor() {
+    this.canvas = document.getElementById("renderCanvas");
+    this.world = new World3D(this.canvas);
 
-// Estado completo do jogador
-const player = {
-  id: "local_" + Math.floor(Math.random() * 100000),
-  name: "Aluno",
-  email: "",
-  room: "SALA-1",
-  color: "#2563eb",
-  x: 0,
-  y: 0.22,
-  z: 4,
-  rotY: Math.PI,
-  state: "walking", // walking | scooter | swimming | surfing | paragliding | boating | playing_ball
-  money: GAME_CONFIG.initialMoney,
-  invested: 0,
-  health: GAME_CONFIG.initialHealth,
-  happy: GAME_CONFIG.initialHappy,
-  sunburn: 0,
-  sunscreenTimer: 0,
-  hasScooter: false,
-  hasSurfboard: false,
-  hasKitPraia: false,
-  coolerSnacks: 0,
-  transactions: [],
-  routine: {
-    breakfast: false,
-    lunch: false,
-    dinner: false,
-    exercise: 0, // 0 a 100%
-    energy: 100, // 0 a 100%
-    toilet: 15   // 0 a 100% (quanto maior, mais urgência)
-  }
-};
+    this.db = null;
+    this.auth = null;
+    this.roomRef = null;
+    this.playerRef = null;
+    this.lastNetSync = 0;
 
-// Tempo e clima da partida (30 minutos reais = 3 dias)
-const clockState = {
-  day: 1,
-  hour: GAME_CONFIG.startHour,
-  weather: "Sol Forte (UV Alto)",
-  isRaining: false
-};
+    this.keys = {};
+    this.gameEnded = false;
+    this.lastFrameTime = performance.now();
+    this.elapsedSec = 0;
 
-// Atividade imersiva temporária (Barco Pirata, Paraglider, Jogar Bola)
-let immersion = {
-  active: false,
-  timer: 0,
-  previousState: "walking",
-  onComplete: null
-};
+    // Estado do Jogador Local
+    this.player = {
+      uid: "local",
+      name: "Aluno",
+      email: "",
+      room: "SALA-1",
+      color: "#2563eb",
+      x: 0,
+      y: 0,
+      z: 4.5,
+      rotY: Math.PI,
+      state: "idle", // idle, walking, running, ferris_wheel, pirate_boat, helicopter, driving_supercar, playing_ball, reading, yoga, fishing, swimming, paraglider
+      carModel: null,
+      carSpeed: 0,
+      radarCooldown: 0,
 
-// ============================================================================
-// INICIALIZAÇÃO, AUTENTICAÇÃO GOOGLE & CONTROLES DE ENTRADA
-// ============================================================================
-window.addEventListener("DOMContentLoaded", () => {
-  // 1. Inicializa o Firebase App com as chaves do config.js
-  if (typeof firebase !== "undefined" && typeof firebaseConfig !== "undefined") {
-    if (!firebase.apps.length) {
-      firebase.initializeApp(firebaseConfig);
-    }
-  }
+      // Tempo & Rotina
+      day: 1,
+      hourFloat: GAME_CONFIG.startHour,
+      money: GAME_CONFIG.initialMoney,
+      invested: 0,
+      health: GAME_CONFIG.initialHealth,
+      happy: GAME_CONFIG.initialHappy,
+      energy: 100,
+      exercise: 0,
+      sunscreenMin: 0,
+      hasCooler: false,
+      meals: { breakfast: false, lunch: false, dinner: false },
+      bathroomUrgency: 0,
 
-  // 2. Liga o clique do botão "Entrar com Conta Google (@escola)"
-  const btnGoogle = document.getElementById("btn-google-login");
-  const statusEl = document.getElementById("login-status");
-
-  if (btnGoogle) {
-    btnGoogle.onclick = async () => {
-      try {
-        if (typeof firebase === "undefined" || !firebase.auth) {
-          throw new Error("SDK do Firebase Auth não carregado no index.html.");
-        }
-
-        if (statusEl) {
-          statusEl.style.color = "#93c5fd";
-          statusEl.textContent = "Abrindo janela de autenticação Google...";
-        }
-
-        const provider = new firebase.auth.GoogleAuthProvider();
-        provider.setCustomParameters({ prompt: "select_account" });
-
-        const result = await firebase.auth().signInWithPopup(provider);
-        const user = result.user;
-
-        player.id = user.uid;
-        player.name = user.displayName || (user.email ? user.email.split("@")[0] : "Aluno");
-        player.email = user.email || "";
-
-        if (statusEl) {
-          statusEl.style.color = "#86efac";
-          statusEl.textContent = `Autenticado como ${player.name} (${player.email})`;
-        }
-
-        startGame();
-      } catch (err) {
-        console.error("Erro no Login Google:", err);
-        if (statusEl) {
-          statusEl.style.color = "#fca5a5";
-          if (err.code === "auth/unauthorized-domain") {
-            statusEl.textContent = "Domínio não autorizado no Firebase: adicione profeder2024.github.io em Authentication > Settings > Domínios autorizados.";
-          } else if (err.code === "auth/popup-blocked") {
-            statusEl.textContent = "Pop-up bloqueado pelo navegador. Permita pop-ups na barra de endereço e clique novamente.";
-          } else if (err.code === "auth/popup-closed-by-user") {
-            statusEl.textContent = "Janela de login fechada antes de concluir. Clique no botão para tentar novamente.";
-          } else {
-            statusEl.textContent = `Erro ao autenticar: ${err.code || err.message}`;
-          }
-        }
-      }
+      // Regra pedagógica: 3 diversões ÚNICAS por dia
+      dailyFunSet: new Set(),
+      totalUniqueFuns: 0,
+      items: [],
+      transactions: []
     };
+
+    this.remotePlayersData = {};
+    this.nearbyLocation = null;
+
+    this.initFirebase();
+    this.bindUIEvents();
+    this.startLoop();
   }
 
-  // 3. Controles de teclado
-  window.addEventListener("keydown", (e) => {
-    if (!e.key) return;
-    const k = e.key.toLowerCase();
-    keys[k] = true;
-
-    if (k === "c" && world) {
-      const btnCam = document.getElementById("btn-cam-mode");
-      if (btnCam) btnCam.click();
+  initFirebase() {
+    try {
+      if (!firebase.apps.length) {
+        firebase.initializeApp(firebaseConfig);
+      }
+      this.auth = firebase.auth();
+      this.db = firebase.database();
+    } catch (e) {
+      console.warn("Erro ao iniciar Firebase:", e);
     }
+  }
 
-    const modal = document.getElementById("game-modal");
-    if ((k === "e" || k === "enter") && nearestLocation && modal && modal.classList.contains("hidden")) {
-      openLocationModal(nearestLocation);
-    }
-  });
+  bindUIEvents() {
+    // Login Google (@escola)
+    document.getElementById("btn-google-login").addEventListener("click", () => this.loginWithGoogle());
 
-  window.addEventListener("keyup", (e) => {
-    if (!e.key) return;
-    keys[e.key.toLowerCase()] = false;
-  });
+    // Teclado WASD / Setas / Shift / E / B
+    window.addEventListener("keydown", e => {
+      this.keys[e.code] = true;
+      if (e.code === "KeyE" && this.nearbyLocation && this.player.state === "idle") {
+        this.openLocationModal(this.nearbyLocation);
+      }
+      if (e.code === "KeyB") {
+        this.triggerEmote();
+      }
+    });
+    window.addEventListener("keyup", e => {
+      this.keys[e.code] = false;
+    });
 
-  setupHUDButtons();
-});
+    // Resize
+    window.addEventListener("resize", () => this.world.engine.resize());
 
-function startGame() {
-  if (gameStarted) return;
+    // Gaveta Retrátil de Rotina & Metas
+    document.getElementById("btn-toggle-routine").addEventListener("click", () => {
+      document.getElementById("routine-drawer").classList.toggle("hidden");
+    });
 
-  const roomInput = document.getElementById("room-code");
-  const colorInput = document.getElementById("avatar-color");
+    // Botão Contextual Flutuante
+    document.getElementById("btn-context-action").addEventListener("click", () => {
+      if (this.nearbyLocation) this.openLocationModal(this.nearbyLocation);
+    });
 
-  if (roomInput && roomInput.value.trim()) player.room = roomInput.value.trim().toUpperCase();
-  if (colorInput && colorInput.value) player.color = colorInput.value;
+    // Dock Inferior
+    document.getElementById("btn-cam-mode").addEventListener("click", () => {
+      const m = this.world.toggleCameraMode();
+      const labels = { follow: "Seguir", panoramic: "Panorâmica", first_person: "1ª Pessoa" };
+      document.getElementById("btn-cam-mode").textContent = "🎥 Câmera: " + labels[m];
+    });
+    document.getElementById("btn-zoom-in").addEventListener("click", () => this.world.zoom(-3));
+    document.getElementById("btn-zoom-out").addEventListener("click", () => this.world.zoom(3));
+    document.getElementById("btn-swim").addEventListener("click", () => this.startTimedActivity("swimming", "🏊 Nadando no Mar", 5, 0, { happy: 15, exercise: 25, health: 5 }));
+    document.getElementById("btn-sunscreen").addEventListener("click", () => this.useSunscreen());
+    document.getElementById("btn-cooler").addEventListener("click", () => this.useCooler());
+    document.getElementById("btn-statement").addEventListener("click", () => this.openStatementModal());
+    document.getElementById("btn-ranking").addEventListener("click", () => this.openLiveRankingModal());
+    document.getElementById("btn-emote").addEventListener("click", () => this.triggerEmote());
+    document.getElementById("btn-mute").addEventListener("click", () => {
+      const on = soundFX.toggleMute();
+      document.getElementById("btn-mute").textContent = on ? "🔊 Som" : "🔇 Mudo";
+    });
 
-  gameStarted = true;
+    // Fechar Modal
+    document.getElementById("modal-close").addEventListener("click", () => this.closeModal());
+    document.getElementById("btn-export-csv").addEventListener("click", () => this.exportCSV());
+    document.getElementById("btn-play-again").addEventListener("click", () => location.reload());
+  }
 
-  // Inicia áudio ambiente contínuo das ondas do mar
-  if (typeof soundFX !== "undefined") {
+  async loginWithGoogle() {
+    const statusEl = document.getElementById("login-status");
+    const roomInput = document.getElementById("room-code").value.trim().toUpperCase() || "SALA-1";
+    const colorInput = document.getElementById("avatar-color").value || "#2563eb";
+
     soundFX.init();
-    soundFX.playSuccess();
-  }
+    statusEl.textContent = "Conectando com sua conta Google...";
 
-  const loginScreen = document.getElementById("login-screen");
-  if (loginScreen) loginScreen.classList.add("hidden");
+    try {
+      const provider = new firebase.auth.GoogleAuthProvider();
+      const result = await this.auth.signInWithPopup(provider);
+      const user = result.user;
 
-  // Inicia motor 3D Babylon.js
-  world = new World3D("renderCanvas");
-  world.createOrUpdateAvatar("local", player, true);
+      this.player.uid = user.uid;
+      this.player.name = (user.displayName || user.email.split("@")[0]).split(" ").slice(0, 2).join(" ");
+      this.player.email = user.email || "";
+      this.player.room = roomInput;
+      this.player.color = colorInput;
 
-  addTransaction("Saldo inicial para 3 dias de férias", GAME_CONFIG.initialMoney, "credito");
-  showToast(`Bem-vindo(a) a Balneário Camboriú, ${player.name}!`, "success");
-
-  updateHUD();
-  world.startRenderLoop(updateGameLoop);
-}
-
-// ============================================================================
-// LOOP PRINCIPAL DO JOGO (MOVIMENTO, RELÓGIO, ROTINA & SOM DO MAR)
-// ============================================================================
-function updateGameLoop(dt) {
-  if (!gameStarted || gameEnded) return;
-
-  updateClockAndRoutine(dt);
-  updateImmersion(dt);
-  updatePlayerMovement(dt);
-  checkProximity();
-
-  // Atualiza volume das ondas conforme distância da praia
-  if (typeof soundFX !== "undefined" && soundFX.updateOceanProximity) {
-    soundFX.updateOceanProximity(player.z);
-  }
-
-  world.createOrUpdateAvatar("local", player, true);
-  updateHUD();
-}
-
-function updatePlayerMovement(dt) {
-  // Bloqueia caminhada manual durante passeio de barco, voo de paraglider ou jogo de bola
-  if (player.state === "boating" || player.state === "paragliding" || player.state === "playing_ball") {
-    return;
-  }
-
-  const modal = document.getElementById("game-modal");
-  if (modal && !modal.classList.contains("hidden")) return;
-
-  let moveX = 0;
-  let moveZ = 0;
-
-  if (keys["w"] || keys["arrowup"]) moveZ += 1;
-  if (keys["s"] || keys["arrowdown"]) moveZ -= 1;
-  if (keys["a"] || keys["arrowleft"]) moveX -= 1;
-  if (keys["d"] || keys["arrowright"]) moveX += 1;
-
-  if (moveX !== 0 || moveZ !== 0) {
-    const len = Math.hypot(moveX, moveZ);
-    moveX /= len;
-    moveZ /= len;
-
-    // Velocidade maior se estiver de patinete
-    let speed = 8.5;
-    if (player.state === "scooter") speed = 14.5;
-    else if (player.state === "swimming" || player.state === "surfing") speed = 6.5;
-
-    player.x += moveX * speed * dt;
-    player.z += moveZ * speed * dt;
-    player.rotY = Math.atan2(moveX, moveZ);
-
-    if (player.state === "scooter") {
-      player.routine.exercise = Math.min(100, player.routine.exercise + dt * 1.2);
+      document.getElementById("login-screen").classList.add("hidden");
+      this.world.ensureAvatar("local", this.player.name, this.player.color, true);
+      this.addTransaction("Saldo inicial da viagem (3 dias)", GAME_CONFIG.initialMoney);
+      this.connectMultiplayerRoom();
+      this.showToast(`Bem-vindo(a), ${this.player.name}! Sala ${roomInput} conectada.`, "success");
+    } catch (err) {
+      console.error(err);
+      statusEl.textContent = "Erro no login Google: " + (err.message || "Tente novamente.");
     }
   }
 
-  // Limites do mapa e boias de segurança no mar
-  player.x = Math.max(-62, Math.min(62, player.x));
-  if (player.z < -25.0) {
-    player.z = -25.0;
-    if (typeof soundFX !== "undefined") soundFX.playWhistle();
-    showToast("🛟 Guarda-Vidas: Limite das boias de segurança!", "warn");
-  }
-  player.z = Math.min(30, player.z);
+  // ==========================================================================
+  // MULTIPLAYER EM TEMPO REAL (FIREBASE REALTIME DATABASE)
+  // ==========================================================================
+  connectMultiplayerRoom() {
+    if (!this.db || !this.player.uid) return;
 
-  // Transição automática terra <-> água
-  if (player.z < -18.5) {
-    if (player.state === "scooter") {
-      player.state = "swimming";
-      showToast("Você estacionou o patinete na areia e entrou no mar!", "info");
-    } else if (player.state === "walking") {
-      player.state = player.hasSurfboard ? "surfing" : "swimming";
-      if (typeof soundFX !== "undefined") soundFX.playSplash();
+    this.roomRef = this.db.ref(`rooms/${this.player.room}/players`);
+    this.playerRef = this.roomRef.child(this.player.uid);
+
+    // Remove automaticamente o avatar quando o aluno fechar a aba
+    this.playerRef.onDisconnect().remove();
+
+    // Escuta todos os colegas da mesma sala em tempo real!
+    this.roomRef.on("value", snapshot => {
+      const all = snapshot.val() || {};
+      this.remotePlayersData = all;
+
+      // Atualiza ou cria avatares dos colegas
+      Object.entries(all).forEach(([uid, data]) => {
+        if (uid === this.player.uid) return;
+        const av = this.world.ensureAvatar(uid, data.name || "Colega", data.color || "#0ea5e9", false);
+        av.targetPos.set(data.x || 0, data.y || 0, data.z || 4.5);
+        av.targetRotY = data.rotY || 0;
+        av.state = data.state || "idle";
+        av.carModel = data.carModel || null;
+
+        if (data.emoteTs && (!av.lastEmoteTs || data.emoteTs > av.lastEmoteTs)) {
+          av.lastEmoteTs = data.emoteTs;
+          this.world.showAvatarEmote(uid, data.emoteText || "👋 Oi!");
+        }
+      });
+
+      // Remove colegas que saíram
+      Object.keys(this.world.avatars).forEach(id => {
+        if (id !== "local" && !all[id]) {
+          this.world.removeAvatar(id);
+        }
+      });
+    });
+
+    this.pushPlayerState(true);
+  }
+
+  pushPlayerState(force = false, extra = {}) {
+    if (!this.playerRef) return;
+    const now = performance.now();
+    if (!force && now - this.lastNetSync < 110) return;
+    this.lastNetSync = now;
+
+    this.playerRef.update({
+      name: this.player.name,
+      email: this.player.email,
+      color: this.player.color,
+      x: Number(this.player.x.toFixed(2)),
+      y: Number(this.player.y.toFixed(2)),
+      z: Number(this.player.z.toFixed(2)),
+      rotY: Number(this.player.rotY.toFixed(2)),
+      state: this.player.state,
+      carModel: this.player.carModel,
+      money: Math.round(this.player.money),
+      invested: Math.round(this.player.invested),
+      health: Math.round(this.player.health),
+      happy: Math.round(this.player.happy),
+      totalUniqueFuns: this.player.totalUniqueFuns,
+      score: this.calculateScore(),
+      updatedAt: firebase.database.ServerValue.TIMESTAMP,
+      ...extra
+    });
+  }
+
+  triggerEmote() {
+    const isCar = this.player.state === "driving_supercar";
+    const msg = isCar ? "📯 Bii-Bii! Olha o carro!" : "👋 E aí, galera!";
+    if (isCar) soundFX.playEngineRev();
+    else soundFX.playCoin();
+
+    this.world.showAvatarEmote("local", msg);
+    this.pushPlayerState(true, { emoteText: msg, emoteTs: Date.now() });
+  }
+
+  // ==========================================================================
+  // MOVIMENTO, COLISÃO FÍSICA & ATRAÇÕES EMBARCADAS
+  // ==========================================================================
+  updateMovement(dt) {
+    if (this.gameEnded) return;
+
+    // 1. Atrações embarcadas sincronizadas (todos os colegas veem onde você está!)
+    if (this.player.state === "pirate_boat" && this.world.pirateBoat) {
+      this.player.x = this.world.pirateBoat.position.x;
+      this.player.y = 2.0;
+      this.player.z = this.world.pirateBoat.position.z;
+      this.player.rotY = this.world.pirateBoat.rotation.y;
+      return;
     }
-    player.routine.exercise = Math.min(100, player.routine.exercise + dt * 2.5);
-  } else if (player.z >= -18.5 && (player.state === "swimming" || player.state === "surfing")) {
-    player.state = player.hasScooter ? "scooter" : "walking";
-  }
-}
 
-function updateClockAndRoutine(dt) {
-  const gameMinutesPassed = dt * GAME_CONFIG.gameMinutesPerRealSecond;
-  const prevHour = clockState.hour;
-  clockState.hour += gameMinutesPassed / 60;
+    if (this.player.state === "ferris_wheel" && this.world.ferrisCabins.length > 0) {
+      const cabPos = this.world.ferrisCabins[0].getAbsolutePosition();
+      this.player.x = cabPos.x;
+      this.player.y = cabPos.y - 1.2;
+      this.player.z = cabPos.z;
+      return;
+    }
 
-  // Exposição solar e protetor solar
-  if (player.sunscreenTimer > 0) {
-    player.sunscreenTimer = Math.max(0, player.sunscreenTimer - gameMinutesPassed);
-  } else if (!clockState.isRaining && clockState.hour >= 9 && clockState.hour <= 16 && player.z < -2) {
-    player.sunburn = Math.min(100, player.sunburn + gameMinutesPassed * 0.65);
-    if (player.sunburn > 60) {
-      player.health = Math.max(0, player.health - dt * 0.4);
+    if (this.player.state === "helicopter" && this.world.helicopterMesh) {
+      const h = this.world.helicopterMesh;
+      const t = this.elapsedSec * 0.45;
+      h.position.x = -10 + Math.cos(t) * 36;
+      h.position.y = 34 + Math.sin(t * 2) * 3;
+      h.position.z = -6 + Math.sin(t) * 18;
+      this.player.x = h.position.x;
+      this.player.y = h.position.y + 0.6;
+      this.player.z = h.position.z;
+      return;
+    }
+
+    // 2. Direção de Supercarro na Avenida Atlântica (com Radar de 50 km/h!)
+    if (this.player.state === "driving_supercar") {
+      const spec = SUPERCAR_FLEET.find(c => c.id === this.player.carModel) || SUPERCAR_FLEET[0];
+      let moveX = 0;
+      let moveZ = 0;
+      if (this.keys["ArrowUp"] || this.keys["KeyW"]) moveX += 1;
+      if (this.keys["ArrowDown"] || this.keys["KeyS"]) moveX -= 1;
+      if (this.keys["ArrowLeft"] || this.keys["KeyA"]) moveZ += 1;
+      if (this.keys["ArrowRight"] || this.keys["KeyD"]) moveZ -= 1;
+
+      const turbo = (this.keys["ShiftLeft"] || this.keys["ShiftRight"]) ? 1.0 : 0.62;
+      const speedUnits = moveX !== 0 || moveZ !== 0 ? spec.maxSpeed * turbo : 0;
+      const kmh = Math.round(speedUnits * 2.75);
+
+      const speedoEl = document.getElementById("speedometer-hud");
+      speedoEl.classList.remove("hidden");
+      document.getElementById("speedo-car-name").textContent = spec.name;
+      document.getElementById("speedo-value").textContent = `${kmh} km/h`;
+      speedoEl.classList.toggle("over-limit", kmh > GAME_CONFIG.speedLimitKmh);
+
+      if (speedUnits > 0) {
+        const len = Math.hypot(moveX, moveZ);
+        const nx = (moveX / len) * speedUnits * dt;
+        const nz = (moveZ / len) * speedUnits * dt;
+        this.player.x = Math.max(-68, Math.min(68, this.player.x + nx));
+        // Mantém o carro na faixa da Avenida Atlântica (z: 8.6 a 13.0)
+        this.player.z = Math.max(8.6, Math.min(13.0, this.player.z + nz));
+        this.player.rotY = Math.atan2(nx, nz);
+      }
+
+      // Verifica Radar em x = 14
+      if (this.player.radarCooldown > 0) this.player.radarCooldown -= dt;
+      if (Math.abs(this.player.x - 14) < 2.2 && kmh > GAME_CONFIG.speedLimitKmh && this.player.radarCooldown <= 0) {
+        this.player.radarCooldown = 8;
+        this.player.money -= GAME_CONFIG.speedingFine;
+        this.addTransaction(`📸 Multa Radar (${kmh} km/h > 50 km/h)`, -GAME_CONFIG.speedingFine);
+        soundFX.playRadarFlash();
+        this.showToast(`📸 FLASH DO RADAR! Você passou a ${kmh} km/h e levou multa de R$ ${GAME_CONFIG.speedingFine}!`, "danger");
+      }
+      return;
+    } else {
+      document.getElementById("speedometer-hud").classList.add("hidden");
+    }
+
+    // Bloqueia caminhada durante atividades paradas
+    if (["reading", "yoga", "fishing", "playing_ball", "swimming"].includes(this.player.state)) {
+      return;
+    }
+
+    // 3. Caminhada / Corrida Livre com Colisão Física AABB + Deslizamento Lateral
+    let dx = 0;
+    let dz = 0;
+    if (this.keys["ArrowUp"] || this.keys["KeyW"]) dz += 1;
+    if (this.keys["ArrowDown"] || this.keys["KeyS"]) dz -= 1;
+    if (this.keys["ArrowLeft"] || this.keys["KeyA"]) dx -= 1;
+    if (this.keys["ArrowRight"] || this.keys["KeyD"]) dx += 1;
+
+    if (dx !== 0 || dz !== 0) {
+      const isRunning = this.keys["ShiftLeft"] || this.keys["ShiftRight"];
+      const speed = isRunning ? 12.5 : 8.2;
+      const len = Math.hypot(dx, dz);
+      const stepX = (dx / len) * speed * dt;
+      const stepZ = (dz / len) * speed * dt;
+
+      const nextX = Math.max(-68, Math.min(68, this.player.x + stepX));
+      const nextZ = Math.max(-24, Math.min(22, this.player.z + stepZ));
+
+      // Testa eixo X e Z separadamente para deslizar suavemente na parede sem prender!
+      if (!this.checkCollision(nextX, this.player.z)) {
+        this.player.x = nextX;
+      }
+      if (!this.checkCollision(this.player.x, nextZ)) {
+        this.player.z = nextZ;
+      }
+
+      this.player.rotY = Math.atan2(stepX, stepZ);
+      this.player.state = isRunning ? "running" : "walking";
+      soundFX.updateOceanProximity(this.player.z);
+    } else if (this.player.state === "walking" || this.player.state === "running") {
+      this.player.state = "idle";
     }
   }
 
-  // Necessidades fisiológicas contínuas
-  player.routine.energy = Math.max(0, player.routine.energy - gameMinutesPassed * 0.065);
-  player.routine.toilet = Math.min(100, player.routine.toilet + gameMinutesPassed * 0.09);
-
-  if (player.routine.toilet >= 90) {
-    player.happy = Math.max(0, player.happy - dt * 0.35);
+  checkCollision(px, pz) {
+    for (const loc of LOCATIONS) {
+      if (!loc.solid) continue;
+      const halfW = loc.width / 2 + 0.55;
+      const halfD = loc.depth / 2 + 0.55;
+      if (Math.abs(px - loc.x) < halfW && Math.abs(pz - loc.z) < halfD) {
+        return true;
+      }
+    }
+    return false;
   }
-  if (player.routine.energy <= 15) {
-    player.health = Math.max(0, player.health - dt * 0.3);
-  }
 
-  // Mudança de clima e iluminação do céu
-  if (Math.floor(prevHour) !== Math.floor(clockState.hour)) {
-    const h = Math.floor(clockState.hour);
-    if (h === 15 && clockState.day === 2) {
-      clockState.isRaining = true;
-      clockState.weather = "Chuva Passageira";
-      showToast("🌦️ Pancada de chuva na orla! Procure abrigo ou o hotel.", "info");
-    } else if (h === 17 && clockState.isRaining) {
-      clockState.isRaining = false;
-      clockState.weather = "Entardecer Limpo";
-    } else if (h >= 19) {
-      clockState.weather = "Noite na Orla";
-    } else if (!clockState.isRaining) {
-      clockState.weather = "Sol Forte (UV Alto)";
+  checkNearbyLocations() {
+    if (this.player.state !== "idle" && this.player.state !== "walking" && this.player.state !== "running") {
+      document.getElementById("btn-context-action").classList.add("hidden");
+      return;
     }
 
-    if (world) world.updateAtmosphere(clockState.hour, clockState.isRaining);
-  }
+    let closest = null;
+    let minDist = 7.2;
 
-  // Encerramento do dia às 23:00
-  if (clockState.hour >= 23) {
-    endOfDaySummary();
-  }
-}
-
-function endOfDaySummary() {
-  if (!player.routine.breakfast) player.health = Math.max(0, player.health - 5);
-  if (!player.routine.lunch) player.health = Math.max(0, player.health - 6);
-  if (!player.routine.dinner) player.health = Math.max(0, player.health - 5);
-  if (player.routine.exercise < 40) player.happy = Math.max(0, player.happy - 5);
-
-  if (player.invested > 0) {
-    const yieldVal = Math.round(player.invested * GAME_CONFIG.dailyInvestmentRate);
-    player.invested += yieldVal;
-    addTransaction(`Rendimento diário investimento (Dia ${clockState.day})`, yieldVal, "credito");
-  }
-  if (player.money < 0) {
-    const penalty = Math.round(Math.abs(player.money) * GAME_CONFIG.overdraftDailyPenalty);
-    player.money -= penalty;
-    addTransaction(`Juros cheque especial (Dia ${clockState.day})`, -penalty, "debito");
-  }
-
-  if (clockState.day >= GAME_CONFIG.totalDays) {
-    finishGame();
-    return;
-  }
-
-  clockState.day += 1;
-  clockState.hour = GAME_CONFIG.startHour;
-  clockState.isRaining = false;
-  clockState.weather = "Sol Forte (UV Alto)";
-
-  player.routine.breakfast = false;
-  player.routine.lunch = false;
-  player.routine.dinner = false;
-  player.routine.exercise = 0;
-  player.routine.energy = Math.min(100, player.routine.energy + 65);
-  player.sunburn = Math.max(0, player.sunburn - 35);
-
-  if (world) world.updateAtmosphere(clockState.hour, false);
-  showToast(`🌅 Início do Dia ${clockState.day} de ${GAME_CONFIG.totalDays}!`, "success");
-}
-
-// ============================================================================
-// ATIVIDADES IMERSIVAS (BARCO PIRATA, PARAGLIDER, JOGAR BOLA)
-// ============================================================================
-function startImmersion(newState, labelText, durationSec, rewardCallback) {
-  immersion.active = true;
-  immersion.timer = durationSec;
-  immersion.previousState = player.hasScooter ? "scooter" : "walking";
-  immersion.onComplete = rewardCallback;
-  player.state = newState;
-
-  const banner = document.getElementById("action-banner");
-  if (banner) {
-    banner.textContent = `${labelText} (${Math.ceil(durationSec)}s)`;
-    banner.classList.remove("hidden");
-  }
-  closeModal();
-}
-
-function updateImmersion(dt) {
-  if (!immersion.active) return;
-
-  immersion.timer -= dt;
-  const banner = document.getElementById("action-banner");
-  if (banner) {
-    const baseText = banner.textContent.split("(")[0].trim();
-    banner.textContent = `${baseText} (${Math.max(1, Math.ceil(immersion.timer))}s)`;
-  }
-
-  if (player.state === "playing_ball") {
-    player.routine.exercise = Math.min(100, player.routine.exercise + dt * 5);
-  }
-
-  if (immersion.timer <= 0) {
-    immersion.active = false;
-    if (banner) banner.classList.add("hidden");
-
-    if (player.state === "boating") {
-      player.x = 38;
-      player.z = -14;
-    } else if (player.state === "paragliding") {
-      player.x = -32;
-      player.z = -10;
+    for (const loc of LOCATIONS) {
+      // Distância até a borda frontal do local
+      const frontZ = loc.z - loc.depth / 2;
+      const d = Math.hypot(this.player.x - loc.x, this.player.z - frontZ);
+      const dCenter = Math.hypot(this.player.x - loc.x, this.player.z - loc.z);
+      const best = Math.min(d, dCenter);
+      if (best < minDist) {
+        minDist = best;
+        closest = loc;
+      }
     }
-    player.y = 0.22;
-    player.state = immersion.previousState;
 
-    if (immersion.onComplete) immersion.onComplete();
-    if (typeof soundFX !== "undefined") soundFX.playSuccess();
-  }
-}
-
-// ============================================================================
-// PROXIMIDADE COM OS LOCAIS & MENUS INTERATIVOS
-// ============================================================================
-function checkProximity() {
-  let found = null;
-  let minDist = 7.5;
-
-  LOCATIONS.forEach((loc) => {
-    const d = Math.hypot(player.x - loc.x, player.z - loc.z);
-    if (d < minDist) {
-      minDist = d;
-      found = loc;
-    }
-  });
-
-  nearestLocation = found;
-  const btn = document.getElementById("btn-context-action");
-  if (btn) {
-    if (found && !immersion.active) {
-      btn.textContent = `✨ Entrar: ${found.name} (E)`;
+    this.nearbyLocation = closest;
+    const btn = document.getElementById("btn-context-action");
+    if (closest) {
+      btn.textContent = `✨ ${closest.name} (E)`;
       btn.classList.remove("hidden");
-      btn.onclick = () => openLocationModal(found);
     } else {
       btn.classList.add("hidden");
     }
   }
-}
 
-function openLocationModal(loc) {
-  const options = [];
-
-  if (loc.id === "hotel" || loc.id === "pousada" || loc.id === "camping") {
-    const price = loc.id === "hotel" ? 420 : loc.id === "pousada" ? 210 : 85;
-    options.push({
-      title: `🛏️ Descansar & Recuperar Energia`,
-      desc: `Recupera +55% Energia, +15% Saúde e reduz insolação.`,
-      price,
-      action: () => {
-        if (!chargePlayer(price, `Hospedagem/Descanso - ${loc.name}`)) return;
-        player.routine.energy = Math.min(100, player.routine.energy + 55);
-        player.health = Math.min(100, player.health + 15);
-        player.sunburn = Math.max(0, player.sunburn - 30);
-        showToast("Energia e saúde restauradas com sucesso!", "success");
-      }
-    });
-  } else if (loc.id === "restaurante" || loc.id === "cafeteria" || loc.id === "milho" || loc.id === "quiosque" || loc.id === "churros") {
-    const price = loc.id === "restaurante" ? 95 : loc.id === "cafeteria" ? 42 : 24;
-    options.push({
-      title: `🍽️ Fazer Refeição Completa`,
-      desc: `Marca a refeição do horário atual na Rotina, +20% Energia e +10% Saúde.`,
-      price,
-      action: () => {
-        if (!chargePlayer(price, `Alimentação - ${loc.name}`)) return;
-        markMealByHour();
-        player.routine.energy = Math.min(100, player.routine.energy + 20);
-        player.health = Math.min(100, player.health + 10);
-        player.happy = Math.min(100, player.happy + 8);
-        showToast("Refeição registrada na Rotina de Hoje!", "success");
-      }
-    });
-    options.push({
-      title: `🧊 Comprar Lanche para o Cooler`,
-      desc: `Adiciona +1 lanche saudável na mochila para comer na praia.`,
-      price: 20,
-      action: () => {
-        if (!chargePlayer(20, `Lanche Cooler - ${loc.name}`)) return;
-        player.coolerSnacks += 1;
-        showToast("Lanche adicionado ao Cooler!", "success");
-      }
-    });
-  } else if (loc.id === "mobilidade") {
-    options.push({
-      title: `🛴 Alugar Patinete Elétrico (Dia inteiro)`,
-      desc: `Aumenta velocidade de deslocamento no calçadão e soma exercício.`,
-      price: 45,
-      action: () => {
-        if (!chargePlayer(45, "Aluguel de Patinete Elétrico")) return;
-        player.hasScooter = true;
-        player.state = "scooter";
-        player.happy = Math.min(100, player.happy + 12);
-        showToast("🛴 Você subiu no Patinete! Use WASD/Setas para andar rápido.", "success");
-      }
-    });
-  } else if (loc.id === "beachtennis") {
-    options.push({
-      title: `⚽ Jogar Bola / Altinha na Areia (Grátis)`,
-      desc: `Atividade física divertida: +45% Exercício e +18% Satisfação.`,
-      price: 0,
-      action: () => {
-        startImmersion("playing_ball", "⚽ Jogando bola na areia...", 10, () => {
-          player.routine.exercise = Math.min(100, player.routine.exercise + 45);
-          player.happy = Math.min(100, player.happy + 18);
-          player.routine.energy = Math.max(0, player.routine.energy - 12);
-          showToast("Partida concluída! +45% Exercício e +18% Satisfação!", "success");
-        });
-      }
-    });
-  } else if (loc.id === "barcopirata") {
-    options.push({
-      title: `🏴‍☠️ Passeio de Barco Pirata (Vista da Praia)`,
-      desc: `Navegue além das boias com visão panorâmica de toda a orla!`,
-      price: 110,
-      action: () => {
-        if (!chargePlayer(110, "Ingresso Barco Pirata")) return;
-        startImmersion("boating", "🏴‍☠️ Navegando no Barco Pirata (olhando a praia)...", 12, () => {
-          player.happy = Math.min(100, player.happy + 25);
-          showToast("Passeio incrível pelo mar de Balneário Camboriú!", "success");
-        });
-      }
-    });
-  } else if (loc.id === "paraglider") {
-    options.push({
-      title: `🪂 Voo Duplo de Paraglider (Morro do Careca)`,
-      desc: `Decole a 26m de altura sobrevoando toda a praia e os arranha-céus!`,
-      price: 260,
-      action: () => {
-        if (!chargePlayer(260, "Voo de Paraglider")) return;
-        startImmersion("paragliding", "🪂 Voando de Paraglider sobre a orla...", 12, () => {
-          player.happy = Math.min(100, player.happy + 35);
-          player.routine.exercise = Math.min(100, player.routine.exercise + 25);
-          showToast("Voo panorâmico concluído com pouso seguro na areia!", "success");
-        });
-      }
-    });
-  } else if (loc.id === "rodagigante") {
-    options.push({
-      title: `🎡 Ingresso Big Wheel Roda Gigante`,
-      desc: `Vista panorâmica do litoral: +20% Satisfação.`,
-      price: 75,
-      action: () => {
-        if (!chargePlayer(75, "Ingresso Roda Gigante")) return;
-        player.happy = Math.min(100, player.happy + 20);
-        showToast("Vista espetacular da Roda Gigante!", "success");
-      }
-    });
-  } else if (loc.id === "surf") {
-    options.push({
-      title: `🏄 Alugar Prancha de Surf`,
-      desc: `Permite surfar nas ondas e aumenta o ganho de exercício no mar.`,
-      price: 60,
-      action: () => {
-        if (!chargePlayer(60, "Aluguel Prancha Surf")) return;
-        player.hasSurfboard = true;
-        showToast("Prancha equipada! Vá até o mar para surfar.", "success");
-      }
-    });
-  } else if (loc.id === "sanitario") {
-    options.push({
-      title: `🚻 Usar Sanitário & Ducha de Água Doce`,
-      desc: `Alivia 100% da necessidade e refresca o calor.`,
-      price: 5,
-      action: () => {
-        if (!chargePlayer(5, "Sanitário & Ducha Orla")) return;
-        player.routine.toilet = 0;
-        player.happy = Math.min(100, player.happy + 8);
-        showToast("Necessidades atendidas e banho de ducha tomado!", "success");
-      }
-    });
-  } else if (loc.id === "farmacia") {
-    options.push({
-      title: `🧴 Protetor Solar FPS 70 + Pós-Sol`,
-      desc: `Protege do sol por 120 min e alivia queimaduras.`,
-      price: 55,
-      action: () => {
-        if (!chargePlayer(55, "Protetor Solar FPS 70")) return;
-        player.sunscreenTimer = 120;
-        player.sunburn = Math.max(0, player.sunburn - 40);
-        player.health = Math.min(100, player.health + 10);
-        showToast("Protetor solar aplicado por 2 horas!", "success");
-      }
-    });
-  } else if (loc.id === "loja") {
-    options.push({
-      title: `⛱️ Kit Praia Completo (Cadeira + Guarda-Sol)`,
-      desc: `Aumenta conforto na areia e reduz exposição solar.`,
-      price: 120,
-      action: () => {
-        if (!chargePlayer(120, "Kit Praia Completo")) return;
-        player.hasKitPraia = true;
-        player.happy = Math.min(100, player.happy + 15);
-        showToast("Kit Praia guardado na mochila!", "success");
-      }
-    });
-  } else if (loc.id === "banco") {
-    options.push({
-      title: `📈 Aplicar R$ 500 em Renda Fixa Diária (+1,5%/dia)`,
-      desc: `Faz seu dinheiro render ao final de cada dia de viagem.`,
-      price: 500,
-      action: () => {
-        if (!chargePlayer(500, "Aplicação Financeira Banco Costa Azul")) return;
-        player.invested += 500;
-        showToast("R$ 500 investidos com rendimento diário!", "success");
-      }
-    });
-    options.push({
-      title: `💵 Resgatar Todo o Investimento`,
-      desc: `Transfere o valor investido de volta para o saldo disponível.`,
-      price: 0,
-      action: () => {
-        if (player.invested <= 0) {
-          showToast("Você não possui saldo investido para resgatar.", "warn");
-          return;
-        }
-        const total = player.invested;
-        player.invested = 0;
-        player.money += total;
-        addTransaction("Resgate de Investimento", total, "credito");
-        if (typeof soundFX !== "undefined") soundFX.playCoin();
-        showToast(`Resgatado R$ ${total} para sua conta!`, "success");
-      }
-    });
-  } else if (loc.id === "guardavidas") {
-    options.push({
-      title: `🛟 Consultar Condições do Mar & Bandeira UV`,
-      desc: `Recebe orientação de segurança aquática e ganha +5% Saúde.`,
-      price: 0,
-      action: () => {
-        player.health = Math.min(100, player.health + 5);
-        showToast("Guarda-Vidas: Nade sempre entre as boias e reaplique protetor!", "info");
-      }
-    });
+  // ==========================================================================
+  // REGRA PEDAGÓGICA: MÍNIMO DE 3 DIVERSÕES ÚNICAS POR DIA (SEM REPETIR)
+  // ==========================================================================
+  registerUniqueFun(funId, funLabel) {
+    if (this.player.dailyFunSet.has(funId)) {
+      this.showToast(`⚠️ Você já fez "${funLabel}" hoje! Escolha outra atração diferente na orla.`, "warn");
+      return false;
+    }
+    this.player.dailyFunSet.add(funId);
+    this.player.totalUniqueFuns += 1;
+    const count = this.player.dailyFunSet.size;
+    if (count === GAME_CONFIG.minUniqueFunPerDay) {
+      this.showToast(`🎉 Meta diária batida! Você cumpriu 3/3 diversões diferentes hoje!`, "success");
+    } else {
+      this.showToast(`🎡 Diversão registrada (${count}/3 hoje): ${funLabel}`, "success");
+    }
+    return true;
   }
 
-  renderModal(loc.label, options);
-}
+  // ==========================================================================
+  // INTERAÇÃO COM OS LOCAIS DA ORLA
+  // ==========================================================================
+  openLocationModal(loc) {
+    const titleEl = document.getElementById("modal-title");
+    const bodyEl = document.getElementById("modal-body");
+    titleEl.textContent = loc.label;
+    bodyEl.innerHTML = "";
 
-function renderModal(title, options) {
-  const modal = document.getElementById("game-modal");
-  const titleEl = document.getElementById("modal-title");
-  const bodyEl = document.getElementById("modal-body");
-  if (!modal || !titleEl || !bodyEl) return;
-
-  titleEl.textContent = title;
-  bodyEl.innerHTML = "";
-
-  options.forEach((opt) => {
-    const card = document.createElement("div");
-    card.className = "option-card";
-    card.innerHTML = `
-      <div class="option-info">
-        <h4>${opt.title}</h4>
-        <p>${opt.desc}</p>
-      </div>
-      <button class="option-btn">${opt.price > 0 ? "R$ " + opt.price : "Confirmar"}</button>
-    `;
-    card.querySelector("button").onclick = () => {
-      opt.action();
-      closeModal();
-      updateHUD();
+    const addOption = (title, desc, btnText, onClick, disabled = false) => {
+      const card = document.createElement("div");
+      card.className = "option-card";
+      card.innerHTML = `<div class="option-info"><h4>${title}</h4><p>${desc}</p></div>`;
+      const btn = document.createElement("button");
+      btn.className = "option-btn";
+      btn.textContent = btnText;
+      btn.disabled = disabled;
+      btn.onclick = () => {
+        this.closeModal();
+        onClick();
+      };
+      card.appendChild(btn);
+      bodyEl.appendChild(card);
     };
-    bodyEl.appendChild(card);
-  });
 
-  modal.classList.remove("hidden");
-}
-
-function closeModal() {
-  const modal = document.getElementById("game-modal");
-  if (modal) modal.classList.add("hidden");
-}
-
-// ============================================================================
-// BOTÕES DA BARRA INFERIOR & CONTROLES DE CÂMERA
-// ============================================================================
-function setupHUDButtons() {
-  const bind = (id, fn) => {
-    const el = document.getElementById(id);
-    if (el) el.onclick = fn;
-  };
-
-  bind("modal-close", closeModal);
-
-  bind("btn-cam-mode", () => {
-    if (!world) return;
-    const mode = world.cycleCameraMode();
-    const names = { follow: "Seguir", overview: "Panorâmica", cinematic: "Orbital" };
-    document.getElementById("btn-cam-mode").textContent = `🎥 Modo: ${names[mode] || mode}`;
-  });
-
-  bind("btn-zoom-in", () => world && world.adjustZoom(-4));
-  bind("btn-zoom-out", () => world && world.adjustZoom(4));
-
-  bind("btn-swim", () => {
-    player.x = 0;
-    player.z = -21;
-    player.state = player.hasSurfboard ? "surfing" : "swimming";
-    if (typeof soundFX !== "undefined") soundFX.playSplash();
-    showToast("🏊 Você entrou no mar! Use WASD/Setas para nadar.", "info");
-  });
-
-  bind("btn-sunscreen", () => {
-    player.sunscreenTimer = 90;
-    player.sunburn = Math.max(0, player.sunburn - 15);
-    showToast("🧴 Protetor solar aplicado (+90 min de proteção).", "success");
-  });
-
-  bind("btn-cooler", () => {
-    if (player.coolerSnacks <= 0) {
-      showToast("Cooler vazio! Compre lanches nos quiosques ou cafeteria.", "warn");
-      return;
+    if (loc.id === "supercarros") {
+      const alreadyDrove = this.player.dailyFunSet.has("supercarros");
+      SUPERCAR_FLEET.forEach(car => {
+        addOption(
+          `${car.name} — R$ ${car.price}`,
+          `${car.desc} (+${car.happyGain}% Satisfação)`,
+          alreadyDrove ? "Já dirigiu hoje" : "Alugar e Dirigir",
+          () => this.rentSupercar(car),
+          alreadyDrove
+        );
+      });
+    } else if (loc.id === "rodagigante") {
+      const done = this.player.dailyFunSet.has("rodagigante");
+      addOption(
+        "🎡 Ingresso Big Wheel (Volta Completa)",
+        "Suba a 28m de altura na cabine panorâmica. Todos na praia veem você lá em cima! (+30% Satisfação)",
+        done ? "Já andou hoje" : "Embarcar (R$ 75)",
+        () => {
+          if (!this.registerUniqueFun("rodagigante", "Roda Gigante Big Wheel")) return;
+          this.chargeMoney(75, "Ingresso Big Wheel Roda Gigante");
+          this.startTimedActivity("ferris_wheel", "🎡 Passeio na Big Wheel Roda Gigante", 12, 0, { happy: 30 }, () => {
+            this.player.x = loc.x;
+            this.player.y = 0;
+            this.player.z = loc.z - 4.5;
+          });
+        },
+        done
+      );
+    } else if (loc.id === "heliponto") {
+      const done = this.player.dailyFunSet.has("heliponto");
+      addOption(
+        "🚁 Voo Panorâmico de Helicóptero",
+        "Sobrevoe os arranha-céus e o mar de Balneário Camboriú a 35m de altitude! (+45% Satisfação)",
+        done ? "Já voou hoje" : "Decolar (R$ 580)",
+        () => {
+          if (!this.registerUniqueFun("heliponto", "Voo de Helicóptero")) return;
+          this.chargeMoney(580, "Voo Panorâmico de Helicóptero");
+          this.startTimedActivity("helicopter", "🚁 Sobrevoando Balneário Camboriú", 12, 0, { happy: 45 }, () => {
+            this.world.helicopterMesh.position.set(loc.x, 0.4, loc.z);
+            this.player.x = loc.x;
+            this.player.y = 0;
+            this.player.z = loc.z - 5;
+          });
+        },
+        done
+      );
+    } else if (loc.id === "barcopirata") {
+      const done = this.player.dailyFunSet.has("barcopirata");
+      addOption(
+        "🏴‍☠️ Passeio de Barco Pirata",
+        "Navegue pela orla a bordo do navio pirata. Seus colegas na praia enxergam você no convés! (+28% Satisfação)",
+        done ? "Já navegou hoje" : "Embarcar (R$ 110)",
+        () => {
+          if (!this.registerUniqueFun("barcopirata", "Barco Pirata")) return;
+          this.chargeMoney(110, "Passeio de Barco Pirata");
+          this.startTimedActivity("pirate_boat", "🏴‍☠️ Navegando no Barco Pirata", 12, 0, { happy: 28 }, () => {
+            this.player.x = loc.x;
+            this.player.y = 0;
+            this.player.z = loc.z + 2;
+          });
+        },
+        done
+      );
+    } else if (loc.id === "futebol") {
+      const done = this.player.dailyFunSet.has("futebol");
+      addOption(
+        "⚽ Partida de Futebol de Areia",
+        "Jogue bola na arena demarcada com traves e goleiro! (+30% Satisfação, +40% Exercício)",
+        done ? "Já jogou hoje" : "Entrar em Campo (Grátis)",
+        () => {
+          if (!this.registerUniqueFun("futebol", "Futebol de Areia")) return;
+          this.player.x = loc.x - 1.5;
+          this.player.z = loc.z;
+          this.startTimedActivity("playing_ball", "⚽ Jogando Futebol de Areia!", 8, 0, { happy: 30, exercise: 40, health: 8 });
+        },
+        done
+      );
+    } else if (loc.id === "leitura") {
+      const done = this.player.dailyFunSet.has("leitura");
+      addOption(
+        "📚 Momento Leitura sob as Árvores",
+        "Sente-se no banco à sombra das árvores para ler e relaxar. (+20% Satisfação, +20% Energia, +10% Saúde)",
+        done ? "Já leu hoje" : "Sentar e Ler (Grátis)",
+        () => {
+          if (!this.registerUniqueFun("leitura", "Momento Leitura")) return;
+          this.player.x = loc.x;
+          this.player.z = loc.z - 0.3;
+          this.startTimedActivity("reading", "📚 Lendo à sombra das árvores...", 7, 0, { happy: 20, energy: 20, health: 10 });
+        },
+        done
+      );
+    } else if (loc.id === "yoga") {
+      const done = this.player.dailyFunSet.has("yoga");
+      const isMorning = this.player.hourFloat < 10;
+      const price = isMorning ? 0 : 25;
+      addOption(
+        `🧘 Aula de Yoga & Alongamento (${price === 0 ? "Grátis até 10h!" : "R$ 25"})`,
+        "Alongue-se no deck de frente para o mar. (+20% Satisfação, +25% Energia, +15% Saúde)",
+        done ? "Já praticou hoje" : "Iniciar Aula",
+        () => {
+          if (!this.registerUniqueFun("yoga", "Yoga ao Ar Livre")) return;
+          if (price > 0) this.chargeMoney(price, "Aula de Yoga no Deck");
+          this.player.x = loc.x;
+          this.player.z = loc.z;
+          this.startTimedActivity("yoga", "🧘 Praticando Yoga no Deck...", 7, 0, { happy: 20, energy: 25, health: 15 });
+        },
+        done
+      );
+    } else if (loc.id === "pesca") {
+      const done = this.player.dailyFunSet.has("pesca");
+      addOption(
+        "🎣 Pesca no Molhe / Píer da Barra",
+        "Alugue vara e isca na ponta do molhe de pedras sobre o mar! (+25% Satisfação)",
+        done ? "Já pescou hoje" : "Pescar (R$ 35)",
+        () => {
+          if (!this.registerUniqueFun("pesca", "Pesca no Molhe")) return;
+          this.chargeMoney(35, "Aluguel de Vara e Isca no Molhe");
+          this.player.x = loc.x;
+          this.player.z = loc.z - 5.2;
+          this.player.rotY = Math.PI;
+          this.startTimedActivity("fishing", "🎣 Pescando na ponta do Molhe...", 8, 0, { happy: 25, health: 5 });
+        },
+        done
+      );
+    } else if (loc.id === "surf") {
+      const done = this.player.dailyFunSet.has("surf");
+      addOption(
+        "🏄 Aula & Prancha de Surf",
+        "Pegue ondas no mar com prancha profissional. (+26% Satisfação, +35% Exercício)",
+        done ? "Já surfou hoje" : "Surfar (R$ 60)",
+        () => {
+          if (!this.registerUniqueFun("surf", "Surf nas Ondas")) return;
+          this.chargeMoney(60, "Aluguel de Prancha de Surf");
+          this.player.x = loc.x;
+          this.player.z = -21;
+          this.startTimedActivity("swimming", "🏄 Surfando nas ondas!", 8, 0, { happy: 26, exercise: 35, health: 8 }, () => {
+            this.player.z = -12;
+          });
+        },
+        done
+      );
+    } else if (loc.id === "mobilidade") {
+      const done = this.player.dailyFunSet.has("mobilidade");
+      addOption(
+        "🛴 Passeio de Patinete Elétrico",
+        "Explore a ciclovia da orla de ponta a ponta. (+20% Satisfação)",
+        done ? "Já andou hoje" : "Alugar (R$ 45)",
+        () => {
+          if (!this.registerUniqueFun("mobilidade", "Patinete Elétrico")) return;
+          this.chargeMoney(45, "Aluguel de Patinete Elétrico");
+          this.startTimedActivity("running", "🛴 Passeando de Patinete na Orla", 6, 0, { happy: 20, exercise: 15 });
+        },
+        done
+      );
+    } else if (loc.id === "hotel" || loc.id === "pousada") {
+      const rate = loc.id === "hotel" ? 320 : 160;
+      addOption(
+        `🛏️ Diária / Descanso (${loc.name})`,
+        `Recupera 100% da Energia e +12% Saúde. Custo: R$ ${rate}.`,
+        `Descansar (R$ ${rate})`,
+        () => {
+          this.chargeMoney(rate, `Hospedagem — ${loc.name}`);
+          this.player.energy = 100;
+          this.player.health = Math.min(100, this.player.health + 12);
+          this.player.meals.breakfast = true;
+          soundFX.playSuccess();
+          this.showToast(`Energia restaurada em 100% no ${loc.name}!`, "success");
+        }
+      );
+    } else if (loc.id === "restaurante" || loc.id === "cafeteria" || loc.id === "quiosque") {
+      addOption(
+        "🥗 Refeição Saudável (Prato Executivo / Açaí Natural)",
+        "Cumpre a refeição do horário, recupera +10% Saúde e +15% Energia. (R$ 55)",
+        "Comer Saudável (R$ 55)",
+        () => this.eatMeal(55, "Refeição Saudável", true)
+      );
+      addOption(
+        "🍔 Lanche Rápido / Frituras",
+        "Mata a fome rápido (+10% Satisfação), mas reduz -4% Saúde. (R$ 32)",
+        "Comer Lanche (R$ 32)",
+        () => this.eatMeal(32, "Lanche Rápido", false)
+      );
+    } else if (loc.id === "banco") {
+      addOption(
+        "📈 Aplicar R$ 500 na Renda Fixa (Rende 1,5% ao dia)",
+        "Protege seu dinheiro contra gastos por impulso e gera rendimento diário.",
+        "Investir R$ 500",
+        () => {
+          if (this.player.money < 500) {
+            this.showToast("Saldo insuficiente para aplicar R$ 500.", "danger");
+            return;
+          }
+          this.player.money -= 500;
+          this.player.invested += 500;
+          this.addTransaction("Aplicação Financeira (Renda Fixa)", -500);
+          soundFX.playCoin();
+          this.showToast("R$ 500 aplicados! Renderá juros automaticamente na virada do dia.", "success");
+        }
+      );
+      addOption(
+        "💸 Resgatar Tudo do Investimento",
+        `Saldo investido atual: R$ ${Math.round(this.player.invested)}`,
+        "Resgatar",
+        () => {
+          if (this.player.invested <= 0) return;
+          const val = Math.round(this.player.invested);
+          this.player.money += val;
+          this.player.invested = 0;
+          this.addTransaction("Resgate de Investimento", val);
+          soundFX.playCoin();
+          this.showToast(`R$ ${val} resgatados para sua conta corrente!`, "success");
+        }
+      );
+    } else if (loc.id === "farmacia" || loc.id === "loja") {
+      addOption(
+        "🧴 Protetor Solar FPS 60",
+        "Protege sua pele do sol da praia por 4 horas de jogo. (R$ 42)",
+        "Comprar (R$ 42)",
+        () => {
+          this.chargeMoney(42, "Protetor Solar FPS 60");
+          this.player.items.push("🧴 Protetor Solar");
+          this.useSunscreen(true);
+        }
+      );
+      addOption(
+        "🧊 Cooler Térmico com Água e Frutas",
+        "Permite hidratar-se a qualquer momento na areia sem pagar caro nos quiosques! (R$ 65)",
+        "Comprar Cooler (R$ 65)",
+        () => {
+          this.chargeMoney(65, "Cooler Térmico");
+          this.player.hasCooler = true;
+          this.player.items.push("🧊 Cooler");
+          soundFX.playSuccess();
+          this.showToast("Cooler adquirido! Use o botão 🧊 Cooler no rodapé quando quiser.", "success");
+        }
+      );
+    } else if (loc.id === "sanitario") {
+      addOption(
+        "🚻 Usar Sanitário & Ducha",
+        "Zera a urgência sanitária e refresca após a praia. (R$ 5)",
+        "Usar (R$ 5)",
+        () => {
+          this.chargeMoney(5, "Taxa Sanitário & Ducha");
+          this.player.bathroomUrgency = 0;
+          soundFX.playSuccess();
+          this.showToast("Banheiro utilizado com sucesso!", "success");
+        }
+      );
+    } else {
+      addOption(
+        `Explorar ${loc.name}`,
+        "Aproveite a vista da orla de Balneário Camboriú! (+10% Satisfação)",
+        "Curtir Momento",
+        () => {
+          this.player.happy = Math.min(100, this.player.happy + 10);
+          soundFX.playSuccess();
+        }
+      );
     }
-    player.coolerSnacks -= 1;
-    player.routine.energy = Math.min(100, player.routine.energy + 18);
-    player.health = Math.min(100, player.health + 8);
-    markMealByHour();
-    showToast("🧊 Você comeu um lanche do Cooler!", "success");
-  });
 
-  bind("btn-beach-kit", () => {
-    if (!player.hasKitPraia) {
-      showToast("Visite a Loja PraiaMar para comprar seu Kit Praia!", "info");
-      return;
-    }
-    player.happy = Math.min(100, player.happy + 10);
-    showToast("⛱️ Kit Praia montado na areia!", "success");
-  });
+    document.getElementById("game-modal").classList.remove("hidden");
+  }
 
-  bind("btn-statement", () => {
-    const rows = player.transactions.slice().reverse().map((t) => ({
-      title: `${t.desc} (${t.time})`,
-      desc: t.val >= 0 ? `Entrada: +R$ ${t.val}` : `Saída: -R$ ${Math.abs(t.val)}`,
-      price: 0,
-      action: () => {}
-    }));
-    renderModal("📊 Extrato Financeiro da Viagem", rows.length ? rows : [{ title: "Sem movimentações", desc: "", price: 0, action: () => {} }]);
-  });
+  closeModal() {
+    document.getElementById("game-modal").classList.add("hidden");
+  }
 
-  bind("btn-ranking", () => {
-    const score = calculateBalancedScore();
-    renderModal("🏆 Ranking da Sala (" + player.room + ")", [
-      {
-        title: `1º ${player.name} — ${score} pts`,
-        desc: `Saldo: R$ ${player.money} | Saúde: ${Math.round(player.health)}% | Satisfação: ${Math.round(player.happy)}%`,
-        price: 0,
-        action: () => {}
+  rentSupercar(car) {
+    if (!this.registerUniqueFun("supercarros", `Dirigir ${car.name}`)) return;
+    this.chargeMoney(car.price, `Aluguel ${car.name}`);
+    soundFX.playEngineRev();
+
+    // Coloca o jogador já dentro do carro na Avenida Atlântica!
+    this.player.x = -8;
+    this.player.z = 10.9;
+    this.player.rotY = Math.PI / 2;
+    this.player.carModel = car.id;
+    this.player.state = "driving_supercar";
+    this.player.happy = Math.min(100, this.player.happy + car.happyGain);
+
+    const banner = document.getElementById("action-banner");
+    banner.textContent = `🏎️ Dirigindo ${car.name}! Use W/A/S/D (Shift = Turbo). Respeite o radar de 50 km/h!`;
+    banner.classList.remove("hidden");
+
+    setTimeout(() => {
+      if (this.player.state === "driving_supercar") {
+        this.player.state = "idle";
+        this.player.carModel = null;
+        this.player.z = 5.5;
+        banner.classList.add("hidden");
+        this.showToast(`🏁 Passeio com ${car.name} encerrado! Carro devolvido à locadora.`, "success");
       }
-    ]);
-  });
-
-  bind("btn-mute", () => {
-    if (typeof soundFX === "undefined") return;
-    const isOn = soundFX.toggleMute();
-    document.getElementById("btn-mute").textContent = isOn ? "🔊 Som" : "🔇 Mudo";
-  });
-
-  bind("btn-export-csv", exportCSVReport);
-  bind("btn-play-again", () => location.reload());
-}
-
-// ============================================================================
-// FUNÇÕES AUXILIARES: FINANÇAS, ROTINA, HUD & RELATÓRIO CSV
-// ============================================================================
-function chargePlayer(amount, desc) {
-  player.money -= amount;
-  addTransaction(desc, -amount, "debito");
-  if (typeof soundFX !== "undefined") soundFX.playCoin();
-  return true;
-}
-
-function addTransaction(desc, val, type) {
-  const hh = String(Math.floor(clockState.hour)).padStart(2, "0");
-  const mm = String(Math.floor((clockState.hour % 1) * 60)).padStart(2, "0");
-  player.transactions.push({
-    day: clockState.day,
-    time: `Dia ${clockState.day} ${hh}:${mm}`,
-    desc,
-    val,
-    type
-  });
-}
-
-function markMealByHour() {
-  const h = clockState.hour;
-  if (h >= 7 && h < 11) player.routine.breakfast = true;
-  else if (h >= 11 && h < 16) player.routine.lunch = true;
-  else if (h >= 17) player.routine.dinner = true;
-}
-
-function calculateBalancedScore() {
-  const finPct = Math.max(0, Math.min(100, Math.round(((player.money + player.invested) / GAME_CONFIG.initialMoney) * 85)));
-  return Math.round(finPct * 0.35 + player.health * 0.35 + player.happy * 0.3);
-}
-
-function updateHUD() {
-  const setText = (id, txt) => {
-    const el = document.getElementById(id);
-    if (el) el.textContent = txt;
-  };
-  const setBar = (id, pct) => {
-    const el = document.getElementById(id);
-    if (el) el.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-  };
-
-  const hh = String(Math.floor(clockState.hour)).padStart(2, "0");
-  const mm = String(Math.floor((clockState.hour % 1) * 60)).padStart(2, "0");
-
-  setText("hud-day", `DIA ${clockState.day} / ${GAME_CONFIG.totalDays}`);
-  setText("hud-clock", `${hh}:${mm}`);
-  setText("hud-weather", `☀️ ${clockState.weather}`);
-  setText("hud-room", `${player.room} • ${player.name}`);
-
-  const finScore = Math.max(0, Math.min(100, Math.round(((player.money + player.invested) / GAME_CONFIG.initialMoney) * 85)));
-  setText("hud-money", `R$ ${player.money.toLocaleString("pt-BR")}`);
-  setText("hud-invested", `Investido: R$ ${player.invested} | Nota: ${finScore}%`);
-  setBar("bar-money", finScore);
-
-  setText("hud-health", `${Math.round(player.health)}%`);
-  setText("hud-sunburn", `Sol s/ prot: ${Math.round(player.sunburn)}/60m | Protetor: ${Math.round(player.sunscreenTimer)}m`);
-  setBar("bar-health", player.health);
-
-  setText("hud-happy", `${Math.round(player.happy)}%`);
-  setText("hud-score", `Equilíbrio Geral: ${calculateBalancedScore()} pts`);
-  setBar("bar-happy", player.happy);
-
-  // Rotina de Hoje
-  const h = clockState.hour;
-  updateRoutineSlot("rt-breakfast", player.routine.breakfast ? "Feito" : h > 10 ? "Atrasado" : "Aberto", player.routine.breakfast ? 100 : 40, player.routine.breakfast ? "ok" : h > 10 ? "danger" : "warn");
-  updateRoutineSlot("rt-lunch", player.routine.lunch ? "Feito" : h < 11 ? "Aguardando" : h > 14 ? "Atrasado" : "Aberto", player.routine.lunch ? 100 : 35, player.routine.lunch ? "ok" : h < 11 ? "wait" : "warn");
-  updateRoutineSlot("rt-dinner", player.routine.dinner ? "Feito" : h < 18 ? "18h" : "Aberto", player.routine.dinner ? 100 : 30, player.routine.dinner ? "ok" : h < 18 ? "wait" : "warn");
-  updateRoutineSlot("rt-exercise", `${Math.round(player.routine.exercise)}%`, player.routine.exercise, player.routine.exercise >= 60 ? "ok" : "info");
-  updateRoutineSlot("rt-sleep", `${Math.round(player.routine.energy)}%`, player.routine.energy, player.routine.energy >= 40 ? "ok" : "danger");
-  updateRoutineSlot("rt-toilet", player.routine.toilet >= 75 ? "Urgente!" : "Normal", 100 - player.routine.toilet, player.routine.toilet >= 75 ? "danger" : "ok");
-
-  // Mochila e Transporte
-  const bpList = document.getElementById("backpack-list");
-  if (bpList) {
-    const tags = [];
-    if (player.hasScooter) tags.push("🛴 Patinete Elétrico");
-    if (player.hasSurfboard) tags.push("🏄 Prancha Surf");
-    if (player.hasKitPraia) tags.push("⛱️ Kit Praia");
-    if (player.coolerSnacks > 0) tags.push(`🧊 Lanches (${player.coolerSnacks})`);
-    if (player.sunscreenTimer > 0) tags.push(`🧴 Protetor (${Math.round(player.sunscreenTimer)}m)`);
-
-    bpList.innerHTML = tags.length
-      ? tags.map((t) => `<span class="bp-tag">${t}</span>`).join("")
-      : `<span class="bp-empty">Nenhum item</span>`;
+    }, 18000);
   }
-}
 
-function updateRoutineSlot(id, statusText, fillPct, colorClass) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  const spans = el.querySelectorAll(".rt-label span");
-  if (spans.length >= 2) spans[1].textContent = statusText;
-  const fill = el.querySelector(".rt-fill");
-  if (fill) {
-    fill.style.width = `${fillPct}%`;
-    fill.className = `rt-fill ${colorClass}`;
+  startTimedActivity(stateName, label, durationSec, cost, gains = {}, onComplete = null) {
+    if (stateName === "swimming") {
+      if (!this.registerUniqueFun("swimming", "Nadar no Mar")) return;
+      this.player.x = 0;
+      this.player.z = -21;
+    }
+    if (cost > 0) this.chargeMoney(cost, label);
+    this.player.state = stateName;
+    soundFX.playSuccess();
+
+    const banner = document.getElementById("action-banner");
+    banner.textContent = `${label} (${durationSec}s)...`;
+    banner.classList.remove("hidden");
+
+    setTimeout(() => {
+      this.player.state = "idle";
+      banner.classList.add("hidden");
+      if (gains.happy) this.player.happy = Math.min(100, this.player.happy + gains.happy);
+      if (gains.health) this.player.health = Math.min(100, this.player.health + gains.health);
+      if (gains.energy) this.player.energy = Math.min(100, this.player.energy + gains.energy);
+      if (gains.exercise) this.player.exercise = Math.min(100, this.player.exercise + gains.exercise);
+      if (onComplete) onComplete();
+      this.showToast(`✅ ${label} concluído!`, "success");
+    }, durationSec * 1000);
   }
-}
 
-function showToast(msg, type = "info") {
-  const container = document.getElementById("toast-container");
-  if (!container) return;
-  const div = document.createElement("div");
-  div.className = `toast ${type}`;
-  div.textContent = msg;
-  container.appendChild(div);
-  setTimeout(() => div.remove(), 4200);
-}
+  eatMeal(cost, label, healthy) {
+    this.chargeMoney(cost, label);
+    const h = this.player.hourFloat;
+    if (h < 11) this.player.meals.breakfast = true;
+    else if (h < 17) this.player.meals.lunch = true;
+    else this.player.meals.dinner = true;
 
-function finishGame() {
-  gameEnded = true;
-  const endScreen = document.getElementById("endgame-screen");
-  if (endScreen) endScreen.classList.remove("hidden");
+    this.player.energy = Math.min(100, this.player.energy + 18);
+    this.player.bathroomUrgency = Math.min(100, this.player.bathroomUrgency + 25);
+    if (healthy) {
+      this.player.health = Math.min(100, this.player.health + 10);
+      this.player.happy = Math.min(100, this.player.happy + 8);
+    } else {
+      this.player.health = Math.max(0, this.player.health - 4);
+      this.player.happy = Math.min(100, this.player.happy + 12);
+    }
+    soundFX.playSuccess();
+    this.showToast(`${label} concluída!`, "success");
+  }
 
-  const tbody = document.getElementById("final-tbody");
-  if (tbody) {
-    tbody.innerHTML = `
-      <tr>
-        <td>1º</td>
-        <td>${player.name} ${player.email ? "(" + player.email + ")" : ""}</td>
-        <td>R$ ${player.money}</td>
-        <td>R$ ${player.invested}</td>
-        <td>${Math.round(player.health)}%</td>
-        <td>${Math.round(player.happy)}%</td>
-        <td><strong>${calculateBalancedScore()} pts</strong></td>
-      </tr>
+  useSunscreen(free = false) {
+    if (!free && this.player.money < 15) {
+      this.showToast("Saldo insuficiente.", "danger");
+      return;
+    }
+    if (!free) this.chargeMoney(15, "Aplicação de Protetor Solar");
+    this.player.sunscreenMin = 240;
+    soundFX.playSuccess();
+    this.showToast("🧴 Protetor solar aplicado! Pele protegida por 4h.", "success");
+  }
+
+  useCooler() {
+    if (!this.player.hasCooler) {
+      this.showToast("Compre um Cooler Térmico na Loja PraiaMar primeiro!", "warn");
+      return;
+    }
+    this.player.health = Math.min(100, this.player.health + 6);
+    this.player.energy = Math.min(100, this.player.energy + 10);
+    soundFX.playSuccess();
+    this.showToast("🧊 Você se hidratou com água gelada e frutas do seu Cooler!", "success");
+  }
+
+  chargeMoney(amount, desc) {
+    this.player.money -= amount;
+    this.addTransaction(desc, -amount);
+    soundFX.playCoin();
+  }
+
+  addTransaction(desc, amount) {
+    this.player.transactions.unshift({
+      day: this.player.day,
+      time: this.formatClock(this.player.hourFloat),
+      desc,
+      amount
+    });
+  }
+
+  // ==========================================================================
+  // RELÓGIO, VIRADA DE DIA & PENALIDADES PEDAGÓGICAS
+  // ==========================================================================
+  updateClockAndNeeds(dt) {
+    if (this.gameEnded || this.player.uid === "local") return;
+
+    const gameHoursAdded = (dt * GAME_CONFIG.gameMinutesPerRealSecond) / 60;
+    this.player.hourFloat += gameHoursAdded;
+
+    // Desgaste gradual de energia e protetor solar
+    this.player.energy = Math.max(0, this.player.energy - gameHoursAdded * 4.5);
+    if (this.player.sunscreenMin > 0) {
+      this.player.sunscreenMin = Math.max(0, this.player.sunscreenMin - dt * GAME_CONFIG.gameMinutesPerRealSecond);
+    } else if (this.player.z < 2 && this.player.hourFloat >= 10 && this.player.hourFloat <= 16 && this.player.state !== "reading") {
+      // Exposição ao sol forte na areia sem protetor!
+      this.player.health = Math.max(0, this.player.health - gameHoursAdded * 3.2);
+    }
+
+    this.world.updateLighting(this.player.hourFloat);
+
+    // Virada do dia às 23:00
+    if (this.player.hourFloat >= 23) {
+      this.endOfDayCheck();
+    }
+  }
+
+  endOfDayCheck() {
+    // 1. Verifica meta das 3 diversões únicas no dia
+    const uniqueDone = this.player.dailyFunSet.size;
+    if (uniqueDone < GAME_CONFIG.minUniqueFunPerDay) {
+      const missing = GAME_CONFIG.minUniqueFunPerDay - uniqueDone;
+      this.player.happy = Math.max(0, this.player.happy - missing * 10);
+      this.showToast(`⚠️ Fim do Dia ${this.player.day}: você fez ${uniqueDone}/3 diversões diferentes (-${missing * 10}% Satisfação).`, "warn");
+    } else {
+      this.player.happy = Math.min(100, this.player.happy + 8);
+      this.showToast(`🌟 Parabéns! Meta de 3 diversões únicas cumprida no Dia ${this.player.day}!`, "success");
+    }
+
+    // 2. Juros de investimento ou multa de cheque especial
+    if (this.player.invested > 0) {
+      const yieldVal = Math.round(this.player.invested * GAME_CONFIG.dailyInvestmentRate);
+      this.player.invested += yieldVal;
+      this.addTransaction(`Rendimento Renda Fixa (+1,5%)`, yieldVal);
+    }
+    if (this.player.money < 0) {
+      const penalty = Math.round(Math.abs(this.player.money) * GAME_CONFIG.overdraftDailyPenalty);
+      this.player.money -= penalty;
+      this.addTransaction(`Juros Cheque Especial (-4%)`, -penalty);
+    }
+
+    if (this.player.day >= GAME_CONFIG.totalDays) {
+      this.finishGame();
+      return;
+    }
+
+    // Avança para o próximo dia às 08:00 e zera a lista de diversões únicas do dia!
+    this.player.day += 1;
+    this.player.hourFloat = GAME_CONFIG.startHour;
+    this.player.dailyFunSet.clear();
+    this.player.meals = { breakfast: false, lunch: false, dinner: false };
+    this.player.exercise = 0;
+    this.showToast(`☀️ Bom dia! Começou o Dia ${this.player.day}/3. Explore 3 novas diversões hoje!`, "success");
+  }
+
+  calculateScore() {
+    const netWorth = this.player.money + this.player.invested;
+    const finScore = Math.max(0, Math.round(netWorth / 10));
+    const healthScore = Math.round(this.player.health * 3);
+    const happyScore = Math.round(this.player.happy * 3);
+    const funBonus = this.player.totalUniqueFuns * 40;
+    return finScore + healthScore + happyScore + funBonus;
+  }
+
+  finishGame() {
+    this.gameEnded = true;
+    this.pushPlayerState(true);
+    document.getElementById("endgame-screen").classList.remove("hidden");
+    this.renderRankingTable(document.getElementById("final-tbody"));
+  }
+
+  // ==========================================================================
+  // ATUALIZAÇÃO DO HUD, MODAIS DE EXTRATO/RANKING & EXPORTAÇÃO CSV
+  // ==========================================================================
+  formatClock(hFloat) {
+    const h = Math.floor(hFloat);
+    const m = Math.floor((hFloat - h) * 60);
+    return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+  }
+
+  updateHUD() {
+    document.getElementById("hud-day").textContent = `DIA ${this.player.day}/${GAME_CONFIG.totalDays}`;
+    document.getElementById("hud-clock").textContent = this.formatClock(this.player.hourFloat);
+    document.getElementById("hud-weather").textContent = this.player.hourFloat >= 18.5 ? "🌙 Noite" : "☀️ Sol";
+
+    document.getElementById("hud-money").textContent = `R$ ${Math.round(this.player.money).toLocaleString("pt-BR")}`;
+    document.getElementById("hud-invested").textContent = `Investido: R$ ${Math.round(this.player.invested).toLocaleString("pt-BR")}`;
+    document.getElementById("bar-money").style.width = `${Math.max(0, Math.min(100, (this.player.money / 3500) * 100))}%`;
+
+    document.getElementById("hud-health").textContent = `${Math.round(this.player.health)}%`;
+    document.getElementById("bar-health").style.width = `${Math.round(this.player.health)}%`;
+    document.getElementById("hud-sunburn").textContent = `Protetor: ${Math.round(this.player.sunscreenMin)}m`;
+
+    document.getElementById("hud-happy").textContent = `${Math.round(this.player.happy)}%`;
+    document.getElementById("bar-happy").style.width = `${Math.round(this.player.happy)}%`;
+
+    const funCount = this.player.dailyFunSet.size;
+    document.getElementById("hud-fun-count").textContent = `🎡 Diversões Hoje: ${funCount}/3`;
+    document.getElementById("drawer-fun-count").textContent = `${funCount}/3`;
+
+    // Tags das diversões já realizadas hoje
+    const funTagsEl = document.getElementById("daily-fun-tags");
+    if (funCount === 0) {
+      funTagsEl.innerHTML = `<span class="empty-tag">Nenhuma realizada ainda hoje</span>`;
+    } else {
+      funTagsEl.innerHTML = Array.from(this.player.dailyFunSet)
+        .map(f => `<span class="fun-tag">✅ ${f.toUpperCase()}</span>`)
+        .join("");
+    }
+
+    // Checklist da Rotina
+    let doneGoals = 0;
+    if (this.player.meals.breakfast) doneGoals++;
+    if (this.player.meals.lunch) doneGoals++;
+    if (this.player.meals.dinner) doneGoals++;
+    if (this.player.exercise >= 30) doneGoals++;
+    if (this.player.energy >= 40) doneGoals++;
+    if (funCount >= 3) doneGoals++;
+    document.getElementById("hud-routine-badge").textContent = `${doneGoals}/6`;
+  }
+
+  openStatementModal() {
+    const titleEl = document.getElementById("modal-title");
+    const bodyEl = document.getElementById("modal-body");
+    titleEl.textContent = "📊 Extrato Financeiro & Patrimônio";
+
+    const rows = this.player.transactions
+      .map(t => `<div class="option-card"><div class="option-info"><h4>Dia ${t.day} • ${t.time} — ${t.desc}</h4></div><strong style="color:${t.amount >= 0 ? "#22c55e" : "#ef4444"}">${t.amount >= 0 ? "+" : ""}R$ ${t.amount}</strong></div>`)
+      .join("");
+
+    bodyEl.innerHTML = `
+      <p style="margin-bottom:10px;font-size:0.85rem;">💰 Saldo: <strong>R$ ${Math.round(this.player.money)}</strong> | 📈 Investido: <strong>R$ ${Math.round(this.player.invested)}</strong></p>
+      ${rows || "<p>Nenhuma movimentação registrada.</p>"}
     `;
+    document.getElementById("game-modal").classList.remove("hidden");
+  }
+
+  openLiveRankingModal() {
+    const titleEl = document.getElementById("modal-title");
+    const bodyEl = document.getElementById("modal-body");
+    titleEl.textContent = `🏆 Ranking ao Vivo — Sala ${this.player.room}`;
+    bodyEl.innerHTML = `<table><thead><tr><th>#</th><th>Aluno</th><th>Saldo</th><th>Diversões</th><th>Pontos</th></tr></thead><tbody id="live-rank-tbody"></tbody></table>`;
+    this.renderRankingTable(document.getElementById("live-rank-tbody"), true);
+    document.getElementById("game-modal").classList.remove("hidden");
+  }
+
+  renderRankingTable(tbody, compact = false) {
+    const list = Object.values(this.remotePlayersData);
+    if (!list.some(p => p.email === this.player.email)) {
+      list.push({
+        name: this.player.name,
+        money: Math.round(this.player.money),
+        invested: Math.round(this.player.invested),
+        health: Math.round(this.player.health),
+        happy: Math.round(this.player.happy),
+        totalUniqueFuns: this.player.totalUniqueFuns,
+        score: this.calculateScore()
+      });
+    }
+    list.sort((a, b) => (b.score || 0) - (a.score || 0));
+
+    tbody.innerHTML = list.map((p, idx) => {
+      if (compact) {
+        return `<tr><td>${idx + 1}º</td><td>${p.name}</td><td>R$ ${p.money || 0}</td><td>${p.totalUniqueFuns || 0}</td><td><strong>${p.score || 0}</strong></td></tr>`;
+      }
+      return `<tr><td>${idx + 1}º</td><td>${p.name}</td><td>R$ ${p.money || 0}</td><td>R$ ${p.invested || 0}</td><td>${p.health || 0}%</td><td>${p.happy || 0}%</td><td>${p.totalUniqueFuns || 0}</td><td><strong>${p.score || 0}</strong></td></tr>`;
+    }).join("");
+  }
+
+  exportCSV() {
+    const list = Object.values(this.remotePlayersData);
+    const header = "Aluno,Email,Sala,Saldo,Investido,Saude,Satisfacao,DiversoesUnicas,Pontuacao\n";
+    const lines = list.map(p => `"${p.name}","${p.email || ""}","${this.player.room}",${p.money || 0},${p.invested || 0},${p.health || 0},${p.happy || 0},${p.totalUniqueFuns || 0},${p.score || 0}`).join("\n");
+    const blob = new Blob([header + lines], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `relatorio-ferias-litoral-${this.player.room}.csv`;
+    a.click();
+  }
+
+  showToast(msg, type = "info") {
+    const container = document.getElementById("toast-container");
+    const el = document.createElement("div");
+    el.className = `toast ${type}`;
+    el.textContent = msg;
+    container.appendChild(el);
+    setTimeout(() => el.remove(), 4200);
+  }
+
+  startLoop() {
+    this.world.engine.runRenderLoop(() => {
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - this.lastFrameTime) / 1000);
+      this.lastFrameTime = now;
+      this.elapsedSec += dt;
+
+      this.updateMovement(dt);
+      this.checkNearbyLocations();
+      this.updateClockAndNeeds(dt);
+      this.updateHUD();
+      this.pushPlayerState(false);
+
+      this.world.animateScene(dt, this.elapsedSec, this.player);
+      this.world.scene.render();
+    });
   }
 }
 
-function exportCSVReport() {
-  const lines = [
-    "Aluno,Email Google,Sala,Saldo Final,Investido,Saude (%),Satisfacao (%),Equilibrio Geral (pts)",
-    `"${player.name}","${player.email}","${player.room}",${player.money},${player.invested},${Math.round(player.health)},${Math.round(player.happy)},${calculateBalancedScore()}`
-  ];
-  const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-  const link = document.createElement("a");
-  link.href = URL.createObjectURL(blob);
-  link.download = `relatorio_ferias_litoral_${player.room}_${player.name}.csv`;
-  link.click();
-}
+window.addEventListener("DOMContentLoaded", () => {
+  window.gameInstance = new LifeSimGame();
+});
