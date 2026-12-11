@@ -1,7 +1,7 @@
 // ============================================================================
-// SINTETIZADOR DE ÁUDIO AMBIENTE (ONDAS DO MAR) & EFEITOS — VERSÃO 2.1
+// SINTETIZADOR DE ÁUDIO & EFEITOS SONOROS — VERSÃO 3.0
 // ============================================================================
-class SoundEngine {
+class SoundEffects {
   constructor() {
     this.ctx = null;
     this.muted = false;
@@ -23,131 +23,106 @@ class SoundEngine {
   }
 
   startOceanAmbience() {
-    if (!this.ctx || this.oceanStarted) return;
-    this.oceanStarted = true;
+    try {
+      const bufferSize = this.ctx.sampleRate * 3;
+      const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      let lastOut = 0;
+      for (let i = 0; i < bufferSize; i++) {
+        const white = Math.random() * 2 - 1;
+        data[i] = (lastOut + 0.03 * white) / 1.03;
+        lastOut = data[i];
+        data[i] *= 2.4;
+      }
 
-    // Buffer de 5 segundos de ruído suave (Brown/Pink noise) para simular ondas
-    const bufferSize = this.ctx.sampleRate * 5;
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    let lastOut = 0;
-    for (let i = 0; i < bufferSize; i++) {
-      const white = Math.random() * 2 - 1;
-      data[i] = (lastOut + 0.02 * white) / 1.02;
-      lastOut = data[i];
-      data[i] *= 2.8;
+      const noise = this.ctx.createBufferSource();
+      noise.buffer = buffer;
+      noise.loop = true;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.value = 360;
+
+      const lfo = this.ctx.createOscillator();
+      lfo.frequency.value = 0.14;
+      const lfoGain = this.ctx.createGain();
+      lfoGain.gain.value = 170;
+      lfo.connect(lfoGain);
+      lfoGain.connect(filter.frequency);
+
+      this.oceanGain = this.ctx.createGain();
+      this.oceanGain.gain.value = 0.055;
+
+      noise.connect(filter);
+      filter.connect(this.oceanGain);
+      this.oceanGain.connect(this.ctx.destination);
+
+      noise.start();
+      lfo.start();
+      this.oceanStarted = true;
+    } catch (e) {
+      console.warn("Áudio ambiente indisponível:", e);
     }
-
-    const noise = this.ctx.createBufferSource();
-    noise.buffer = buffer;
-    noise.loop = true;
-
-    // Filtro passa-baixa para som encorpado de rebentação na areia
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.value = 380;
-
-    // Oscilador lento (LFO) que faz as ondas irem e virem a cada ~6 segundos
-    const lfo = this.ctx.createOscillator();
-    lfo.type = "sine";
-    lfo.frequency.value = 0.16;
-
-    const lfoGain = this.ctx.createGain();
-    lfoGain.gain.value = 0.035;
-
-    this.oceanGain = this.ctx.createGain();
-    this.oceanGain.gain.value = this.muted ? 0 : 0.045;
-
-    lfo.connect(lfoGain);
-    lfoGain.connect(this.oceanGain.gain);
-
-    noise.connect(filter);
-    filter.connect(this.oceanGain);
-    this.oceanGain.connect(this.ctx.destination);
-
-    noise.start(0);
-    lfo.start(0);
   }
 
-  updateOceanProximity(zPos) {
-    if (!this.oceanGain || !this.ctx) return;
-    if (this.muted) {
-      this.oceanGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.3);
-      return;
-    }
-    // Mais alto perto da água (z < -10), mais suave na avenida (z > 10)
-    const closeness = Math.max(0.15, Math.min(1, (-zPos + 20) / 40));
-    const targetVol = 0.015 + closeness * 0.055;
-    this.oceanGain.gain.setTargetAtTime(targetVol, this.ctx.currentTime, 0.4);
+  updateOceanProximity(playerZ) {
+    if (!this.oceanGain || this.muted || !this.ctx) return;
+    const distToWater = Math.max(0, playerZ - (-22));
+    const vol = Math.max(0.015, Math.min(0.1, 0.1 - distToWater * 0.002));
+    this.oceanGain.gain.setTargetAtTime(vol, this.ctx.currentTime, 0.2);
   }
 
   toggleMute() {
     this.muted = !this.muted;
     if (this.oceanGain && this.ctx) {
-      this.oceanGain.gain.setTargetAtTime(this.muted ? 0 : 0.045, this.ctx.currentTime, 0.2);
+      this.oceanGain.gain.setTargetAtTime(this.muted ? 0 : 0.055, this.ctx.currentTime, 0.1);
     }
     return !this.muted;
   }
 
-  playTone(freq, duration = 0.25, type = "sine", gainVal = 0.12) {
+  playTone(freq, type = "sine", duration = 0.18, vol = 0.11) {
     if (this.muted) return;
     this.init();
     if (!this.ctx) return;
-    const now = this.ctx.currentTime;
+
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = type;
-    osc.frequency.setValueAtTime(freq, now);
-    gain.gain.setValueAtTime(gainVal, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+    osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+    gain.gain.setValueAtTime(vol, this.ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + duration);
+
     osc.connect(gain);
     gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + duration);
+    osc.start();
+    osc.stop(this.ctx.currentTime + duration);
   }
 
   playCoin() {
-    this.playTone(880, 0.12, "triangle", 0.14);
-    setTimeout(() => this.playTone(1320, 0.22, "triangle", 0.14), 90);
+    this.playTone(987, "sine", 0.1, 0.1);
+    setTimeout(() => this.playTone(1318, "sine", 0.22, 0.1), 80);
   }
 
   playSuccess() {
-    this.playTone(523.25, 0.14, "sine", 0.12);
-    setTimeout(() => this.playTone(659.25, 0.14, "sine", 0.12), 100);
-    setTimeout(() => this.playTone(783.99, 0.25, "sine", 0.14), 200);
+    this.playTone(523, "triangle", 0.12, 0.11);
+    setTimeout(() => this.playTone(659, "triangle", 0.12, 0.11), 90);
+    setTimeout(() => this.playTone(784, "triangle", 0.24, 0.12), 180);
   }
 
-  playAlert() {
-    this.playTone(320, 0.2, "sawtooth", 0.1);
-    setTimeout(() => this.playTone(240, 0.28, "sawtooth", 0.1), 160);
+  playEngineRev() {
+    this.playTone(95, "sawtooth", 0.35, 0.13);
+    setTimeout(() => this.playTone(155, "sawtooth", 0.42, 0.13), 120);
   }
 
-  playWhistle() {
-    if (this.muted) return;
-    this.init();
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(2800, now);
-    osc.frequency.linearRampToValueAtTime(3200, now + 0.12);
-    osc.frequency.linearRampToValueAtTime(2750, now + 0.35);
-    gain.gain.setValueAtTime(0.14, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
-    osc.connect(gain);
-    gain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.4);
+  playHorn() {
+    this.playTone(440, "sawtooth", 0.14, 0.1);
+    setTimeout(() => this.playTone(554, "sawtooth", 0.22, 0.1), 130);
   }
 
-  playSplash() {
-    this.playTone(190, 0.32, "triangle", 0.12);
-  }
-
-  playBounce() {
-    this.playTone(340, 0.12, "sine", 0.12);
+  playRadarFlash() {
+    this.playTone(920, "square", 0.12, 0.12);
+    setTimeout(() => this.playTone(460, "square", 0.26, 0.12), 130);
   }
 }
 
-const soundFX = new SoundEngine();
+const soundFX = new SoundEffects();
