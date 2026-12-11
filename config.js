@@ -7,8 +7,8 @@ const firebaseConfig = {
   databaseURL: "https://ferias-litoral-3d-default-rtdb.firebaseio.com",
   projectId: "ferias-litoral-3d",
   storageBucket: "ferias-litoral-3d.appspot.com",
-  messagingSenderId: "1081930609598",
-  appId: "1:1081930609598:web:6df9d65c8ee43d9d57ffef"
+  messagingSenderId: "123456789000",
+  appId: "1:123456789000:web:abcdef123456"
 };
 
 const GAME_CONFIG = {
